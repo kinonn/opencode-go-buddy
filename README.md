@@ -1,0 +1,250 @@
+# OpenCode Go Buddy
+
+A standalone ESP32-C3 desk display for a single OpenCode Go subscriber.
+
+- **Page 1** shows the Go 5-hour, weekly and monthly allowance meters with percent used, reset countdowns and bars.
+- **Page 2** shows the member's monthly Console budget (limit, left, spent, reset date, bar) and month-to-date UTC **Cost / Requests / Tokens**.
+- A quick tap on the TTP223 touch sensor flips the pages.
+- No companion app: the ESP32 talks to OpenCode over HTTPS.
+
+| Page 1 (default) | Page 2 |
+|---|---|
+| `GO        RENEW JAN 9` | `MONTHLY BUDGET $50.00` |
+| `5-HOUR   0%  in 4h49m` + bar | `LEFT $50.00/$50.00` + bar |
+| `WEEKLY   2%  in 1d12h` + bar | `SPENT $0.00 RST JAN 1` |
+| `MONTHLY  1% in 20d17h` + bar | `COST $12.34  REQ 4321` / `TOKENS 5.7M` |
+
+The OLED is 128×64 monochrome with a 5×7 pixel font (21 columns), so both pages are compact adaptations of the wider Console screenshots.
+
+## Hardware
+
+Based on Keralots' **3€ Super simple PC monitoring/clock OLED 0.96"** design:
+
+- Case: [MakerWorld model 2051935](https://makerworld.com/en/models/2051935) — use the v3 print profile for the 0.96" OLED with the optional TTP223 space.
+- Reference firmware and assembly notes: [Keralots/SmallOLED-PCMonitor](https://github.com/Keralots/SmallOLED-PCMonitor).
+- The MakerWorld model has its own license; its STL files are not bundled here. Pick the case profile matching your OLED PCB variant.
+
+### Bill of materials
+
+| Part | Notes |
+|---|---|
+| ESP32-C3 SuperMini | 4 MB flash, 2.4 GHz Wi-Fi only |
+| 0.96" SSD1306 OLED | 128×64, I²C, address `0x3C` |
+| TTP223 capacitive touch module | Default momentary mode, active-high |
+| Jumper wires / solder | 4 wires for OLED, 3 for touch |
+| USB-C cable + 5 V supply | Powers the board; no battery |
+| Printed case | MakerWorld v3 profile linked above |
+
+### Wiring
+
+| Signal | ESP32-C3 SuperMini |
+|---|---|
+| OLED SDA | GPIO 8 |
+| OLED SCL | GPIO 9 |
+| OLED VCC | 3.3 V |
+| OLED GND | GND |
+| TTP223 I/O | GPIO 7 |
+| TTP223 VCC | 3.3 V |
+| TTP223 GND | GND |
+
+Notes:
+
+- Leave the TTP223 mode jumpers at their default (momentary, active-high). In toggle mode the output latches and tap/hold will not work.
+- Some ESP32-C3 SuperMini boards have a built-in LED tied to GPIO 8; it may glow faintly during I²C traffic. This is cosmetic.
+- The optional filament/LED feature of the reference project is not used.
+- Use a 2.4 GHz Wi-Fi network; the ESP32-C3 has no 5 GHz radio.
+
+## Keys you need
+
+The device stores two keys in NVS.
+
+1. **Go API key**: the key you already use for OpenCode Go (personal API key with model/inference access). Used for `GET https://opencode.ai/inference/go/v1/usage`.
+2. **Console personal API key**: create it in the OpenCode Console under your account's **API keys** (not a service-account key) with **Custom** permissions:
+   - **Usage: Read**
+   - **Spend limits: Read**
+
+   Everything else should stay off. Do not give it Full access or write scopes. It must be a **personal** key because the budget and usage shown are the member's own. The device rejects service-account keys on the Console side.
+
+Pick an expiry you are comfortable with. When the Console key expires or is revoked, page 2 shows an auth error while page 1 keeps working. Keys are stored in plaintext NVS (see [Limits](#limits-and-security)).
+
+## Build and flash
+
+Prerequisites: PlatformIO Core (`pio`). The project uses the Arduino framework for ESP32-C3, Adafruit SSD1306/GFX, ArduinoJson 7 and Unity for native tests.
+
+```powershell
+pio run -e esp32c3                      # build .pio/build/esp32c3/firmware.bin
+pio run -e esp32c3 -t upload            # flash over USB (hold BOOT, tap RESET if needed)
+pio device monitor -b 115200            # optional serial log (no keys are printed)
+```
+
+Optional clean start before flashing: `pio run -e esp32c3 -t erase`.
+
+### Native tests
+
+The pure logic (UTC handling, formatting/line fitting, CSV month aggregation, JSON parsing, touch timing, portal form rules) runs on the host with Unity.
+
+- If `gcc` is on your PATH: `pio test -e native`
+- On Windows without a system GCC (how this repo was verified): install the MinGW toolchain once with `pio platform install windows_x86`, then run `powershell -ExecutionPolicy Bypass -File tools\test-native.ps1` (it prepends `.platformio\packages\toolchain-gccmingw32\bin` to PATH).
+- Combined check: `powershell -ExecutionPolicy Bypass -File tools\verify.ps1` runs the native tests and then `pio run -e esp32c3`.
+
+Toolchain versions used: PlatformIO Core 6.1.19, `espressif32` 6.11.0 (arduino-esp32 2.0.17), Adafruit SSD1306 2.5.18, Adafruit GFX 2.0.1, ArduinoJson 7.4.3.
+
+## First-time setup
+
+1. Flash the firmware and power the board.
+2. With no saved configuration, the OLED shows:
+
+   ```
+      GoBuddy Setup
+   WiFi: GoBuddy-Setup
+   Pass: gobuddy-setup
+     192.168.4.1
+   ```
+
+3. Join the **GoBuddy-Setup** Wi-Fi network from a phone or PC (password `gobuddy-setup`). The captive portal normally opens automatically; otherwise browse to `http://192.168.4.1`.
+4. Enter the 2.4 GHz Wi-Fi SSID and password, the Go API key and the Console personal API key. Save; the device reboots and joins Wi-Fi.
+5. Page 1 appears by default. Quick-tap the touch pad to flip to page 2.
+
+Re-opening setup later: **hold the touch pad for 3 seconds** while the device is running. It disconnects, shows the setup screen and starts the `GoBuddy-Setup` AP again. Blank secret fields keep the previously saved values, so this is also how you rotate keys. The portal times out after 5 minutes and reboots.
+
+On the AP, keys and the Wi-Fi password are never rendered back into the HTML form; only the SSID is prefilled.
+
+## Touch gestures
+
+| Gesture | Action |
+|---|---|
+| Press < 1 s, release | Flip page (tap) on release |
+| Press 1 s to < 3 s | Ignored |
+| Hold 3 s | Open setup portal immediately; releasing does not flip the page |
+
+The input is debounced for 30 ms. Page 1 is selected on every boot.
+
+## What the screens show
+
+All dates, resets and month boundaries are **UTC**.
+
+### Page 1 — Go allowance
+
+Data source: `GET https://opencode.ai/inference/go/v1/usage` with the Go key.
+
+- `rolling` → `5-HOUR`, `weekly` → `WEEKLY`, `monthly` → `MONTHLY`.
+- Percent is **used** (0–100), matching the API and Console. `status == "rate-limited"` is shown as 100% with a full bar. Unknown statuses fall back to the returned percent.
+- `RENEW JAN 9` is the UTC date of `monthly.resetsAt` (the year is omitted to fit 21 columns).
+- Countdowns are computed locally from each `resetsAt`: `20d17h`, `1d12h`, `4h49m`, `49m`, `<1m`, `now`. The `in ` prefix is dropped for 100% figures when needed to keep the row within 21 columns.
+- Bars fill by used fraction; 1% shows a visible one-pixel sliver.
+
+### Page 2 — Console budget and month-to-date usage
+
+- `MONTHLY BUDGET $50.00` — limit of the member's monthly Console budget.
+- `LEFT $50.00/$50.00` — `max(0, limit − spent) / limit`; the bar fills by `spent / limit` (empty at $0 spent, full when reached). It clamps at 100%.
+- `SPENT $0.00 RST JAN 1` — spent against that budget and its UTC reset date (monthly Console budgets reset on the 1st).
+- `COST`, `REQ`, `TOKENS` — your month-to-date UTC usage, independent of the budget:
+  - **Cost** = sum of `cost_micro_cents` in the current UTC month divided by 100,000,000 (dollars). This is the Console usage amount, including Go usage inside the plan; it can be non-zero while budget `spent` is `$0.00`, because in-plan Go usage does not count against Console budgets.
+  - **Requests** = sum of `requests`.
+  - **Tokens** = `input_tokens + output_tokens + cache_read_tokens + cache_write_5m_tokens + cache_write_1h_tokens`. Output already includes reasoning tokens.
+  - Large numbers are compacted (`1.3K`, `5.7M`). Money shows `<$0.01` for positive sub-cent amounts. Each line adapts (drop cents, then compact) so it fits 21 columns.
+
+### Data sources
+
+| Purpose | Endpoint |
+|---|---|
+| Go meters | `GET https://opencode.ai/inference/go/v1/usage` |
+| Member identity | `GET https://opencode.ai/console/api/v2/me` — must return `credential.kind == "personal_key"`; gives `credential.user.id` and `workspace.id` |
+| Month-to-date stats | `GET https://opencode.ai/console/api/v2/usage/export?range=90d&user_id=<id>` — streamed CSV, filtered to `day >= YYYY-MM-01` (UTC). 90 days is used because a 31-day month does not fit in the 30d export. |
+| Monthly budget | `GET https://opencode.ai/console/api/policies/current-budgets` (internal endpoint used by OpenCode's own Usage dialog) with `x-org-id: workspace.id`; if that returns 403/404 or an empty array, falls back to `GET https://opencode.ai/console/api/v2/budgets/members` |
+
+The budget endpoints are the least stable part of the stack: one is internal and the other is marked deprecated in the public OpenAPI. If neither works for your account, page 2 shows `MONTHLY BUDGET N/A / BUDGET UNAVAILABLE` while still showing Cost / Requests / Tokens. The probe below is intended to confirm which source works with your keys.
+
+### Refresh, errors and staleness
+
+- Go usage polls every 60 s; Console identity (once), stats and budget poll every 300 s. Both poll immediately after boot, after Wi-Fi reconnects, and when the UTC date changes. Countdowns tick locally every minute.
+- Time syncs with NTP at boot/reconnect, and is resynchronized every 6 h. HTTPS is only attempted once UTC time is valid.
+- **Auth errors (401/403 or a non-personal Console key)** replace only the affected page with `GO KEY ERROR` / `CONSOLE KEY ERROR`, the HTTP code, and `HOLD 3S TO SET UP`. The other page stays usable. Auth retries happen every 300 s; saving keys through the portal reboots the device.
+- **Transient failures** (Wi-Fi loss, DNS/TLS/timeouts, 429/5xx, malformed or partial responses) keep the last good values on the affected page and draw a 3×3 stale marker at the bottom-right. With no data yet, a status message is shown instead (`WIFI LOST ...`, `SYNCING TIME...`, `NO GO DATA YET ...`, `CONSOLE DATA UNAVAILABLE`). Backoff doubles per source up to 30 minutes and resets on success. Partial CSV streams never overwrite the last good totals.
+- An encrypted TLS connection is always used (`WiFiClientSecure` with the GTS Root R4 PEM, redirects disabled). `setInsecure()` is never used.
+
+## Live API probe (run locally)
+
+`tools/probe.ps1` checks your keys and live API shapes without putting the keys on the OLED or in chat. It prints only status codes, IDs, budget numbers and aggregated totals.
+
+```powershell
+$env:GO_KEY="..."       # your Go API key
+$env:CONSOLE_KEY="..."  # your Console personal key
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\probe.ps1
+```
+
+What to check in its output:
+
+1. **Go usage** returns HTTP 200 with `rolling`, `weekly`, `monthly` values.
+2. **`/api/v2/me`** returns HTTP 200, `credential.kind = personal_key`, and non-empty `workspace.id` / `user.id`.
+3. **Usage export** month-to-date `requests`, `tokens` and `cost` match the Cost / Requests / Tokens cards in Console Activity for the same moment (within rollup delay). If Tokens differs, check the token-column sum in `lib/gobuddy_core/src/gobuddy/csv_month.cpp` and adjust it and `test_csv_month_aggregates`.
+4. **Current budgets (internal)** returns HTTP 200 with your monthly budget, or 403/404.
+5. **Member budgets (public)** returns HTTP 200 with your `user_id` entry, or 403/404.
+
+At least one of (4)/(5) should return your monthly budget (limit, spent, reset). If neither does, the device will show `BUDGET UNAVAILABLE`; do not hardcode a budget amount.
+
+## Verification status
+
+Automated checks performed in this repo:
+
+- `pio test -e native` (through `tools\test-native.ps1`): 15 tests PASS — UTC parsing/labels, countdown/money/compact formats, exact page lines and 21-column edge cases, CSV aggregation, line splitting, JSON parsing for Go/identity/budgets, touch timing, setup form merge/escape.
+- `pio run -e esp32c3`: SUCCESS (arduino-esp32 2.0.17, 320 KB RAM / 4 MB flash target).
+
+Pending user-side checks (not run in this environment):
+
+| Check | Status |
+|---|---|
+| Run `tools\probe.ps1` with real keys; confirm identity, budget source and that CSV totals match Console | Awaiting user run |
+| Flash on hardware (`pio run -e esp32c3 -t upload`) | Awaiting hardware |
+| Fresh boot shows setup AP/password/URL; blank-key form rejected; saved config reboots into Wi-Fi join | Awaiting hardware |
+| Page 1 values match the Go endpoint for all three windows | Awaiting hardware |
+| Tap flips pages; page 2 budget and month-to-date Cost/Requests/Tokens match Console | Awaiting hardware |
+| Countdowns tick each minute; bars reflect percent used and spent fraction | Awaiting hardware |
+| Hold 3 s opens setup without toggling; 1.5 s hold does nothing; blank fields keep existing keys | Awaiting hardware |
+| Invalid Console key → `CONSOLE KEY ERROR` on page 2 only; service-account key → `USE PERSONAL KEY`; restoring recovers | Awaiting hardware |
+| Wi-Fi drop or bad Go key → stale marker (with cached data) or auth error on the affected page only; restoring recovers | Awaiting hardware |
+| Serial monitor shows no API keys | Awaiting hardware |
+
+## Troubleshooting
+
+| Symptom | What to check |
+|---|---|
+| Screen stays blank | Wiring on GPIO 8/9, OLED address `0x3C`, 3.3 V supply; try another USB cable/port. |
+| Screen is mirrored or offset | Your 0.96" module may be an SH1106/SH1107 variant rather than SSD1306; this firmware targets SSD1306 128×64 at `0x3C`. |
+| Setup AP not visible | Hold the touch pad 3 s; confirm TTP223 VCC/GND and signal on GPIO 7; ensure the sensor is in momentary active-high mode. |
+| Wi-Fi will not connect | ESP32-C3 needs a **2.4 GHz** network; check SSID/password via the 3 s hold portal; move closer to the router. |
+| `GO KEY ERROR 401/403` on page 1 | Go key is invalid/expired or lacks model access. Re-enter it through the portal. |
+| `CONSOLE KEY ERROR` on page 2 | Console key invalid/expired or missing Usage: Read / Spend limits: Read. `USE PERSONAL KEY` means a service-account key was used; create a personal key. |
+| `MONTHLY BUDGET N/A / BUDGET UNAVAILABLE` | Neither budget endpoint returned a budget for your member. Cost/Requests/Tokens still work. Run the probe to see which endpoint answered. |
+| Values look frozen with a small dot bottom-right | Stale marker: the last fetch failed transiently (Wi-Fi, DNS, timeout, 429/5xx). The device keeps the last good values and retries with backoff. |
+| A quick tap was ignored | A blocking HTTPS call may have been in progress (up to 15 s timeout, usually ~1 s). Tap again; see Limits. |
+| SuperMini LED glows faintly | On some boards it is tied to GPIO 8 (I²C SDA) and follows bus traffic; cosmetic. |
+
+## Limits and security
+
+- **Plaintext NVS**: keys are stored unencrypted in flash. Physical access to the board can recover them. Use a restricted Console personal key (Usage: Read + Spend limits: Read) and rotate via the setup portal if the device is lost. Flash encryption is not enabled.
+- **3 s hold opens the portal**: anyone with physical access can reconfigure the device. The AP is WPA2-protected with the fixed password shown on the OLED and in this README; it is not a secret from someone holding the device.
+- **Blocking HTTP**: network calls run in the main loop; a tap that happens entirely during a fetch may be missed. Marked with `# ponytail:` in `src/main.cpp`; ISR-captured touch is the upgrade path.
+- **90-day CSV every 5 minutes**: intentionally simple for one member's usage; it ignores incremental sync. Console rate limits (300 req/min) are far away.
+- **UTC only**: dates, countdowns and month-to-date windows are UTC. Local time zones are intentionally not applied.
+- **Budget endpoints may change**: the internal endpoint is undocumented and the fallback is deprecated. The UI degrades to `BUDGET UNAVAILABLE` instead of inventing numbers.
+- **No OTA, battery, LED, audio visualizer, games or clock animations**. Flashing and updates are over USB.
+- **GTS Root R4 trust anchor**: if `opencode.ai` ever moves to another CA, TLS fails closed and the PEM in `src/certs.h` must be updated.
+
+## Project layout
+
+```
+platformio.ini
+lib/gobuddy_core/           pure host-testable logic (UTC, format, CSV, JSON parse, touch, setup form)
+src/                        ESP32 firmware (HTTP, API adapters, portal, touch, UI, main)
+test/test_core/             Unity native tests
+tools/probe.ps1             live API probe (keys from environment only)
+tools/test-native.ps1       native tests via MinGW toolchain on Windows
+tools/verify.ps1            native tests + ESP32-C3 build
+docs/superpowers/           approved design and implementation plan
+```
+
+## Credits
+
+- Hardware design and enclosure: Keralots, [3€ Super simple PC monitoring/clock OLED 0.96"](https://makerworld.com/en/models/2051935) and [SmallOLED-PCMonitor](https://github.com/Keralots/SmallOLED-PCMonitor).
+- This firmware is an independent project, not affiliated with or endorsed by OpenCode/Anomaly or the hardware design's author.
