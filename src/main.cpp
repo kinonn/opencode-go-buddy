@@ -1,5 +1,448 @@
 #include <Arduino.h>
+#include <WiFi.h>
 
-// Temporary scaffold entry point; replaced by the full application in Task 8.
-void setup() {}
-void loop() {}
+#include <ctime>
+#include <string>
+
+#include <gobuddy/format.h>
+#include <gobuddy/time_util.h>
+
+#include "app_config.h"
+#include "opencode_api.h"
+#include "setup_portal.h"
+#include "touch.h"
+#include "ui.h"
+
+namespace {
+
+constexpr uint32_t kGoBaseMs = 60000;
+constexpr uint32_t kConsoleBaseMs = 300000;
+constexpr uint32_t kMaxBackoffMs = 1800000;
+constexpr uint32_t kAuthRetryMs = 300000;
+constexpr uint32_t kWifiRetryMs = 30000;
+constexpr uint32_t kNtpRetryMs = 15000;
+constexpr uint32_t kWifiConnectTimeoutMs = 20000;
+constexpr uint32_t kNtpWaitMs = 15000;
+constexpr time_t kMinValidTime = 1700000000;
+constexpr time_t kNtpResyncSec = 6 * 3600;
+
+enum class Page { Go, Budget };
+enum class BudgetState { Unknown, Available, Unavailable };
+
+struct AppState {
+  AppConfig cfg;
+  Page page = Page::Go;
+
+  std::string userId;
+  std::string workspaceId;
+
+  gobuddy::GoUsage goUsage;
+  bool haveGo = false;
+  bool goAuth = false;
+  int goAuthCode = 0;
+  bool goStale = false;
+  const char* goMessage = "CONNECTING WIFI...";
+  uint32_t nextGoAt = 0;
+  uint32_t goIntervalMs = kGoBaseMs;
+
+  gobuddy::MonthStats stats;
+  bool haveStats = false;
+  bool statsTransient = false;
+  gobuddy::Budget budget;
+  BudgetState budgetState = BudgetState::Unknown;
+  bool budgetTransient = false;
+  bool consoleAuth = false;
+  int consoleAuthCode = 0;
+  uint32_t nextConsoleAt = 0;
+  uint32_t consoleIntervalMs = kConsoleBaseMs;
+
+  bool wifiWasConnected = false;
+  bool timeWasOk = false;
+  uint32_t nextWifiAt = 0;
+  uint32_t nextNtpAt = 0;
+  time_t lastNtpSyncAt = 0;
+  int64_t lastDay = -1;
+  time_t lastMinuteKey = -1;
+  bool dirty = true;
+};
+
+AppState app;
+
+bool isDue(uint32_t now, uint32_t at) {
+  return static_cast<int32_t>(now - at) >= 0;
+}
+
+uint32_t nextBackoff(uint32_t current, uint32_t cap) {
+  return current >= cap / 2 ? cap : current * 2;
+}
+
+GoView makeGoView(time_t now) {
+  GoView view;
+  view.nowEpoch = static_cast<int64_t>(now);
+  if (app.goAuth) {
+    view.kind = PageViewKind::AuthError;
+    view.authCode = app.goAuthCode;
+    return view;
+  }
+  if (app.haveGo) {
+    view.kind = PageViewKind::Data;
+    view.usage = app.goUsage;
+    view.stale = app.goStale;
+    return view;
+  }
+  view.kind = PageViewKind::Message;
+  view.message = app.goMessage;
+  return view;
+}
+
+BudgetView makeBudgetView() {
+  BudgetView view;
+  if (app.consoleAuth) {
+    view.kind = PageViewKind::AuthError;
+    view.authCode = app.consoleAuthCode;
+    return view;
+  }
+  if (!app.haveStats) {
+    view.kind = PageViewKind::Message;
+    view.message = (app.statsTransient || app.budgetTransient)
+                       ? "CONSOLE DATA\nUNAVAILABLE"
+                       : "FETCHING DATA...";
+    return view;
+  }
+  view.stats = app.stats;
+  if (app.budgetState == BudgetState::Available) {
+    view.kind = PageViewKind::Data;
+    view.budget = app.budget;
+  } else {
+    view.kind = PageViewKind::Unavailable;
+  }
+  view.stale = app.statsTransient || app.budgetTransient;
+  return view;
+}
+
+void renderCurrentPage() {
+  const time_t now = std::time(nullptr);
+  if (app.page == Page::Go) {
+    uiRenderGo(makeGoView(now));
+  } else {
+    uiRenderBudget(makeBudgetView());
+  }
+}
+
+void startSetupPortal() {
+  Serial.println("[setup] opening configuration portal");
+  uiShowSetup();
+  runSetupPortal(app.cfg);
+  ESP.restart();
+}
+
+bool connectWifiBlocking() {
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(app.cfg.ssid.c_str(), app.cfg.wifiPass.c_str());
+  const uint32_t start = millis();
+  while (WiFi.status() != WL_CONNECTED &&
+         static_cast<uint32_t>(millis() - start) < kWifiConnectTimeoutMs) {
+    delay(100);
+  }
+  return WiFi.status() == WL_CONNECTED;
+}
+
+bool syncTimeBlocking() {
+  configTime(0, 0, "pool.ntp.org", "time.google.com");
+  const uint32_t start = millis();
+  while (std::time(nullptr) < kMinValidTime &&
+         static_cast<uint32_t>(millis() - start) < kNtpWaitMs) {
+    delay(100);
+  }
+  return std::time(nullptr) >= kMinValidTime;
+}
+
+void pollGo(uint32_t ms) {
+  gobuddy::GoUsage fresh;
+  const ApiResult result = fetchGoUsage(app.cfg, fresh);
+  app.dirty = true;
+  if (result.status == ApiStatus::Ok) {
+    app.goUsage = fresh;
+    app.haveGo = true;
+    app.goAuth = false;
+    app.goAuthCode = 0;
+    app.goStale = false;
+    app.goMessage = "";
+    app.goIntervalMs = kGoBaseMs;
+    app.nextGoAt = ms + app.goIntervalMs;
+    Serial.println("[go] ok");
+  } else if (result.status == ApiStatus::Auth) {
+    app.goAuth = true;
+    app.goAuthCode = result.code;
+    app.goIntervalMs = kAuthRetryMs;
+    app.nextGoAt = ms + kAuthRetryMs;
+    Serial.printf("[go] auth error (%d)\n", result.code);
+  } else {
+    app.goStale = app.haveGo;
+    if (!app.haveGo) {
+      app.goMessage = "NO GO DATA YET\nRETRYING...";
+    }
+    app.goIntervalMs = nextBackoff(app.goIntervalMs, kMaxBackoffMs);
+    app.nextGoAt = ms + app.goIntervalMs;
+    Serial.println("[go] transient failure");
+  }
+}
+
+void finishConsoleRound(uint32_t ms, bool roundAuth, int roundAuthCode, bool roundTransient) {
+  app.dirty = true;
+  if (roundAuth) {
+    app.consoleAuth = true;
+    app.consoleAuthCode = roundAuthCode;
+    app.consoleIntervalMs = kAuthRetryMs;
+    app.nextConsoleAt = ms + kAuthRetryMs;
+    Serial.printf("[console] auth error (%d)\n", roundAuthCode);
+    return;
+  }
+  app.consoleAuth = false;
+  app.consoleAuthCode = 0;
+  if (roundTransient) {
+    app.consoleIntervalMs = nextBackoff(app.consoleIntervalMs, kMaxBackoffMs);
+  } else {
+    app.consoleIntervalMs = kConsoleBaseMs;
+  }
+  app.nextConsoleAt = ms + app.consoleIntervalMs;
+}
+
+void pollConsole(uint32_t ms, time_t now) {
+  bool roundAuth = false;
+  int roundAuthCode = 0;
+  bool roundTransient = false;
+
+  if (app.userId.empty()) {
+    std::string userId;
+    std::string workspaceId;
+    const ApiResult result = fetchIdentity(app.cfg, userId, workspaceId);
+    if (result.status == ApiStatus::Ok) {
+      app.userId = userId;
+      app.workspaceId = workspaceId;
+      Serial.println("[console] identity ok");
+    } else if (result.status == ApiStatus::Auth) {
+      roundAuth = true;
+      roundAuthCode = result.code;
+      Serial.printf("[console] identity auth error (%d)\n", result.code);
+    } else {
+      roundTransient = true;
+      app.statsTransient = true;
+      Serial.println("[console] identity transient failure");
+    }
+    if (roundAuth || roundTransient) {
+      finishConsoleRound(ms, roundAuth, roundAuthCode, roundTransient);
+      return;
+    }
+  }
+
+  char monthStart[11];
+  gobuddy::formatMonthStart(static_cast<int64_t>(now), monthStart);
+  gobuddy::MonthStats freshStats;
+  const ApiResult statsResult = fetchMonthStats(app.cfg, app.userId, monthStart, freshStats);
+  bool statsAuth = false;
+  if (statsResult.status == ApiStatus::Ok) {
+    app.stats = freshStats;
+    app.haveStats = true;
+    app.statsTransient = false;
+    Serial.println("[console] stats ok");
+  } else if (statsResult.status == ApiStatus::Auth) {
+    statsAuth = true;
+    roundAuth = true;
+    roundAuthCode = statsResult.code;
+    Serial.printf("[console] stats auth error (%d)\n", statsResult.code);
+  } else {
+    app.statsTransient = true;
+    roundTransient = true;
+    Serial.println("[console] stats transient failure");
+  }
+
+  if (!statsAuth) {
+    gobuddy::Budget freshBudget;
+    const ApiResult budgetResult = fetchBudget(app.cfg, app.workspaceId, app.userId, freshBudget);
+    if (budgetResult.status == ApiStatus::Ok) {
+      app.budget = freshBudget;
+      app.budgetState = BudgetState::Available;
+      app.budgetTransient = false;
+      Serial.println("[console] budget ok");
+    } else if (budgetResult.status == ApiStatus::Unavailable) {
+      app.budgetState = BudgetState::Unavailable;
+      app.budgetTransient = false;
+      Serial.println("[console] budget unavailable");
+    } else if (budgetResult.status == ApiStatus::Auth) {
+      roundAuth = true;
+      roundAuthCode = budgetResult.code;
+      Serial.printf("[console] budget auth error (%d)\n", budgetResult.code);
+    } else {
+      app.budgetTransient = true;
+      roundTransient = true;
+      Serial.println("[console] budget transient failure");
+    }
+  }
+
+  finishConsoleRound(ms, roundAuth, roundAuthCode, roundTransient);
+}
+
+}  // namespace
+
+void setup() {
+  Serial.begin(115200);
+  uiBegin();
+  touchBegin();
+  app = AppState();
+  app.cfg = config_store::load();
+
+  if (!app.cfg.complete()) {
+    Serial.println("[boot] incomplete configuration; opening setup portal");
+    uiShowSetup();
+    runSetupPortal(app.cfg);
+    ESP.restart();
+  }
+
+  const uint32_t start = millis();
+  app.goMessage = "CONNECTING WIFI...";
+  renderCurrentPage();
+
+  if (!connectWifiBlocking()) {
+    app.wifiWasConnected = false;
+    app.goMessage = "WIFI FAILED\nHOLD 3S TO SET UP\nRETRYING...";
+    app.nextWifiAt = start + kWifiRetryMs;
+    app.dirty = true;
+    Serial.println("[net] wifi connect failed");
+    return;
+  }
+
+  app.wifiWasConnected = true;
+  Serial.println("[net] wifi connected");
+  app.goMessage = "SYNCING TIME...";
+  renderCurrentPage();
+
+  if (!syncTimeBlocking()) {
+    app.timeWasOk = false;
+    app.nextNtpAt = millis() + kNtpRetryMs;
+    app.dirty = true;
+    Serial.println("[time] NTP not ready yet");
+    return;
+  }
+
+  const time_t now = std::time(nullptr);
+  app.timeWasOk = true;
+  app.lastNtpSyncAt = now;
+  app.lastDay = gobuddy::utcDayNumber(static_cast<int64_t>(now));
+  app.goMessage = "FETCHING DATA...";
+  app.nextGoAt = millis();
+  app.nextConsoleAt = millis();
+  app.dirty = true;
+  Serial.println("[time] synchronized");
+}
+
+void loop() {
+  const uint32_t ms = millis();
+  const time_t now = std::time(nullptr);
+  const bool timeOk = now >= kMinValidTime;
+
+  // Touch: OpenSetup starts the portal immediately; a quick tap flips the page.
+  const gobuddy::TouchLogic::Event touchEvent = touchPoll(ms);
+  if (touchEvent == gobuddy::TouchLogic::Event::OpenSetup) {
+    startSetupPortal();
+  } else if (touchEvent == gobuddy::TouchLogic::Event::Tap) {
+    app.page = app.page == Page::Go ? Page::Budget : Page::Go;
+    app.dirty = true;
+  }
+
+  const bool wifiUp = WiFi.status() == WL_CONNECTED;
+  if (wifiUp != app.wifiWasConnected) {
+    app.wifiWasConnected = wifiUp;
+    app.dirty = true;
+    if (wifiUp) {
+      app.nextWifiAt = ms;
+      app.nextNtpAt = ms;
+      app.nextGoAt = ms;
+      app.nextConsoleAt = ms;
+      if (!app.haveGo && !app.goAuth) {
+        app.goMessage = timeOk ? "FETCHING DATA..." : "SYNCING TIME...";
+      }
+      Serial.println("[net] wifi connected");
+    } else {
+      app.timeWasOk = false;
+      app.goStale = true;
+      app.statsTransient = true;
+      app.nextWifiAt = ms + kWifiRetryMs;
+      if (!app.haveGo && !app.goAuth) {
+        app.goMessage = "WIFI LOST\nHOLD 3S TO SET UP\nRETRYING...";
+      }
+      Serial.println("[net] wifi lost");
+    }
+  }
+
+  if (!wifiUp) {
+    if (isDue(ms, app.nextWifiAt)) {
+      WiFi.begin(app.cfg.ssid.c_str(), app.cfg.wifiPass.c_str());
+      app.nextWifiAt = ms + kWifiRetryMs;
+    }
+  }
+
+  if (wifiUp && !timeOk) {
+    if (isDue(ms, app.nextNtpAt)) {
+      configTime(0, 0, "pool.ntp.org", "time.google.com");
+      app.nextNtpAt = ms + kNtpRetryMs;
+    }
+    if (!app.haveGo && !app.goAuth) {
+      app.goMessage = "SYNCING TIME...";
+    }
+    app.timeWasOk = false;
+  }
+
+  if (wifiUp && timeOk && !app.timeWasOk) {
+    app.timeWasOk = true;
+    app.lastNtpSyncAt = now;
+    app.lastDay = gobuddy::utcDayNumber(static_cast<int64_t>(now));
+    if (!app.haveGo && !app.goAuth) {
+      app.goMessage = "FETCHING DATA...";
+    }
+    app.nextGoAt = ms;
+    app.nextConsoleAt = ms;
+    app.dirty = true;
+    Serial.println("[time] synchronized");
+  }
+
+  if (wifiUp && timeOk && app.timeWasOk && app.lastNtpSyncAt > 0 &&
+      (now - app.lastNtpSyncAt) >= kNtpResyncSec) {
+    configTime(0, 0, "pool.ntp.org", "time.google.com");
+    app.lastNtpSyncAt = now;
+  }
+
+  if (timeOk) {
+    const int64_t day = gobuddy::utcDayNumber(static_cast<int64_t>(now));
+    if (app.lastDay < 0) {
+      app.lastDay = day;
+    } else if (day != app.lastDay) {
+      app.lastDay = day;
+      app.nextGoAt = ms;
+      app.nextConsoleAt = ms;
+      app.dirty = true;
+      Serial.println("[time] UTC day changed; refreshing");
+    }
+  }
+
+  // ponytail: HTTPS calls block for up to ~15 s, so a tap during a fetch can be
+  // missed; move touch capture to an ISR if that becomes noticeable.
+  if (wifiUp && timeOk) {
+    if (isDue(ms, app.nextGoAt)) {
+      pollGo(ms);
+    }
+    if (isDue(ms, app.nextConsoleAt)) {
+      pollConsole(ms, std::time(nullptr));
+    }
+  }
+
+  const time_t renderNow = std::time(nullptr);
+  const bool renderTimeOk = renderNow >= kMinValidTime;
+  const time_t minuteKey = renderTimeOk ? renderNow / 60 : -1;
+  if (app.dirty || minuteKey != app.lastMinuteKey) {
+    renderCurrentPage();
+    app.lastMinuteKey = minuteKey;
+    app.dirty = false;
+  }
+}
