@@ -4,7 +4,9 @@
 #include <gobuddy/format.h>
 #include <gobuddy/json_parse.h>
 #include <gobuddy/line_accumulator.h>
+#include <gobuddy/setup_form.h>
 #include <gobuddy/time_util.h>
+#include <gobuddy/touch_logic.h>
 #include <string>
 #include <vector>
 using namespace gobuddy;
@@ -357,6 +359,85 @@ void test_parse_member_budgets_json() {
   TEST_ASSERT_TRUE(parseMemberBudgetsJson("nope", "user_me", b) == ParseStatus::Invalid);
 }
 
+void test_touch_logic() {
+  TouchLogic a;
+  TEST_ASSERT_TRUE(a.update(false, 0) == TouchLogic::Event::None);
+  TEST_ASSERT_TRUE(a.update(true, 100) == TouchLogic::Event::None);
+  TEST_ASSERT_TRUE(a.update(false, 1099) == TouchLogic::Event::Tap);
+
+  TouchLogic b;
+  b.update(true, 100);
+  TEST_ASSERT_TRUE(b.update(false, 1100) == TouchLogic::Event::None);
+
+  TouchLogic c;
+  c.update(true, 100);
+  TEST_ASSERT_TRUE(c.update(true, 1500) == TouchLogic::Event::None);
+  TEST_ASSERT_TRUE(c.update(false, 1600) == TouchLogic::Event::None);
+
+  TouchLogic d;
+  d.update(true, 100);
+  TEST_ASSERT_TRUE(d.update(true, 3099) == TouchLogic::Event::None);
+  TEST_ASSERT_TRUE(d.update(true, 3100) == TouchLogic::Event::OpenSetup);
+  TEST_ASSERT_TRUE(d.update(true, 4000) == TouchLogic::Event::None);
+  TEST_ASSERT_TRUE(d.update(false, 4100) == TouchLogic::Event::None);
+
+  TouchLogic e;
+  e.update(true, 5000);
+  int opens = 0;
+  for (uint32_t t = 5010; t <= 9000; t += 10) {
+    if (e.update(true, t) == TouchLogic::Event::OpenSetup) {
+      ++opens;
+    }
+  }
+  TEST_ASSERT_EQUAL_INT(1, opens);
+}
+
+void test_setup_form_merge_and_escape() {
+  const SetupFormValues current("TestNet", "wifi-pass", "go-old", "console-old");
+  SetupFormValues out;
+  SetupFormValues submitted("TestNet", "", "", "");
+
+  TEST_ASSERT_TRUE(mergeSetupForm(current, submitted, out) == SetupFormError::None);
+  TEST_ASSERT_EQUAL_STRING("TestNet", out.ssid.c_str());
+  TEST_ASSERT_EQUAL_STRING("wifi-pass", out.wifiPass.c_str());
+  TEST_ASSERT_EQUAL_STRING("go-old", out.goKey.c_str());
+  TEST_ASSERT_EQUAL_STRING("console-old", out.consoleKey.c_str());
+
+  submitted = SetupFormValues("  NewNet  ", "", "  go-new  ", "  console-new  ");
+  TEST_ASSERT_TRUE(mergeSetupForm(current, submitted, out) == SetupFormError::None);
+  TEST_ASSERT_EQUAL_STRING("NewNet", out.ssid.c_str());
+  TEST_ASSERT_EQUAL_STRING("", out.wifiPass.c_str());
+  TEST_ASSERT_EQUAL_STRING("go-new", out.goKey.c_str());
+  TEST_ASSERT_EQUAL_STRING("console-new", out.consoleKey.c_str());
+
+  submitted = SetupFormValues("TestNet", " new pass ", "", "");
+  TEST_ASSERT_TRUE(mergeSetupForm(current, submitted, out) == SetupFormError::None);
+  TEST_ASSERT_EQUAL_STRING(" new pass ", out.wifiPass.c_str());
+
+  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("", "", "", ""), out) ==
+                   SetupFormError::SsidRequired);
+  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues(std::string(33, 'a'), "", "", ""), out) ==
+                   SetupFormError::SsidTooLong);
+  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("TestNet", std::string(65, 'p'), "", ""), out) ==
+                   SetupFormError::PasswordTooLong);
+  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("TestNet", "", std::string(257, 'k'), ""), out) ==
+                   SetupFormError::KeyTooLong);
+  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("TestNet", "", "bad\nkey", ""), out) ==
+                   SetupFormError::ControlChar);
+
+  const SetupFormValues noGo("TestNet", "", "", "console-only");
+  TEST_ASSERT_TRUE(mergeSetupForm(noGo, SetupFormValues("TestNet", "", "", ""), out) ==
+                   SetupFormError::MissingGoKey);
+  const SetupFormValues noConsole("TestNet", "", "go-only", "");
+  TEST_ASSERT_TRUE(mergeSetupForm(noConsole, SetupFormValues("TestNet", "", "", ""), out) ==
+                   SetupFormError::MissingConsoleKey);
+  TEST_ASSERT_TRUE(mergeSetupForm(SetupFormValues(), SetupFormValues("TestNet", "p", "g", "c"), out) ==
+                   SetupFormError::None);
+
+  TEST_ASSERT_EQUAL_STRING("a&amp;b&lt;c&gt;&quot;d&quot;&#39;e&#39;",
+                           htmlEscape("a&b<c>\"d\"'e'").c_str());
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_iso8601_utc);
@@ -372,5 +453,7 @@ int main(int, char**) {
   RUN_TEST(test_parse_identity_json);
   RUN_TEST(test_parse_current_budgets_json);
   RUN_TEST(test_parse_member_budgets_json);
+  RUN_TEST(test_touch_logic);
+  RUN_TEST(test_setup_form_merge_and_escape);
   return UNITY_END();
 }
