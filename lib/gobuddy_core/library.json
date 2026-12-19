@@ -1,0 +1,8 @@
+{
+  "name": "gobuddy_core",
+  "version": "0.1.0",
+  "description": "Pure logic for OpenCode Go Buddy",
+  "build": {
+    "srcDir": "src"
+  }
+}
