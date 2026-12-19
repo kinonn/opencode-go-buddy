@@ -1,11 +1,9 @@
 // test/test_core/test_core.cpp
 #include <unity.h>
 #include <gobuddy/console_state.h>
-#include <gobuddy/csv_month.h>
 #include <gobuddy/format.h>
 #include <gobuddy/http_wire.h>
 #include <gobuddy/json_parse.h>
-#include <gobuddy/line_accumulator.h>
 #include <gobuddy/setup_form.h>
 #include <gobuddy/time_util.h>
 #include <gobuddy/touch_logic.h>
@@ -30,13 +28,17 @@ void test_iso8601_utc() {
 }
 
 void test_utc_labels() {
-  char day[8]; char month[11];
+  char day[8]; char month[11]; char date[11];
   formatMonthDay(1799452800, day, sizeof day);   // 2027-01-09T00:00:00Z
   TEST_ASSERT_EQUAL_STRING("JAN 9", day);
   formatMonthDay(1798761600, day, sizeof day);   // 2027-01-01T00:00:00Z
   TEST_ASSERT_EQUAL_STRING("JAN 1", day);
   formatMonthStart(1797681600, month);           // 2026-12-19T12:00:00Z
   TEST_ASSERT_EQUAL_STRING("2026-12-01", month);
+  formatUtcDate(1797681600, date);               // 2026-12-19T12:00:00Z
+  TEST_ASSERT_EQUAL_STRING("2026-12-19", date);
+  formatUtcDate(1798761600, date);               // 2027-01-01T00:00:00Z
+  TEST_ASSERT_EQUAL_STRING("2027-01-01", date);
   TEST_ASSERT_EQUAL_INT64(0, utcDayNumber(1797724799) - utcDayNumber(1797638400));
   TEST_ASSERT_EQUAL_INT64(1, utcDayNumber(1797724800) - utcDayNumber(1797638400));
 }
@@ -153,108 +155,6 @@ void test_lines_fit_edges() {
   assertLine("TOKENS 1M", stats[1]);
 }
 
-void test_csv_month_aggregates() {
-  CsvMonthAggregator agg;
-  TEST_ASSERT_FALSE(agg.headerOk());
-  const std::string header =
-      "day,user_name,user_id,provider,model,requests,cost_micro_cents,"
-      "output_tokens,input_tokens,cache_write_1h_tokens,cache_read_tokens,cache_write_5m_tokens";
-  TEST_ASSERT_TRUE(agg.begin("2026-12-01", "user_me"));
-  TEST_ASSERT_FALSE(agg.headerOk());
-  TEST_ASSERT_TRUE(agg.addLine(header));
-  TEST_ASSERT_TRUE(agg.headerOk());
-
-  TEST_ASSERT_TRUE(agg.addLine("2026-12-19,\"Test User\",user_me,opencode-go,glm,10,1234000000,20,100,5,30,4"));
-  TEST_ASSERT_TRUE(agg.addLine("2026-12-01,x,user_me,opencode-go,glm,1,1000000,1,1,1,1,1"));
-  TEST_ASSERT_TRUE(agg.addLine("2026-11-30,x,user_me,opencode-go,glm,99,999999999,50,50,50,50,50"));
-  TEST_ASSERT_TRUE(agg.addLine("2026-12-18,x,user_other,opencode,zen,5,1000000,7,8,9,10,11"));
-  TEST_ASSERT_FALSE(agg.addLine("2026-12-02,x,user_me,opencode-go,glm,bad,1,1,1,1,1,1"));
-  TEST_ASSERT_TRUE(agg.addLine(""));
-  TEST_ASSERT_TRUE(agg.addLine("2026-12-20,x,user_me,opencode-go,glm,0,0,0,0,0,0,0"));
-
-  const MonthStats s = agg.stats();
-  TEST_ASSERT_EQUAL_UINT64(11, s.requests);
-  TEST_ASSERT_EQUAL_UINT64(164, s.tokens);
-  TEST_ASSERT_EQUAL_UINT64(7000000, s.costMicroCents);
-}
-
-void test_csv_month_empty_and_bad_header() {
-  CsvMonthAggregator empty;
-  TEST_ASSERT_TRUE(empty.begin("2026-12-01", "user_me"));
-  TEST_ASSERT_TRUE(empty.addLine("day,user_id,requests,input_tokens,output_tokens,cache_read_tokens,"
-                                 "cache_write_5m_tokens,cache_write_1h_tokens,cost_micro_cents"));
-  TEST_ASSERT_TRUE(empty.headerOk());
-  const MonthStats z = empty.stats();
-  TEST_ASSERT_EQUAL_UINT64(0, z.requests);
-  TEST_ASSERT_EQUAL_UINT64(0, z.tokens);
-  TEST_ASSERT_EQUAL_UINT64(0, z.costMicroCents);
-
-  CsvMonthAggregator bad;
-  TEST_ASSERT_TRUE(bad.begin("2026-12-01", "user_me"));
-  TEST_ASSERT_FALSE(bad.addLine("day,user_id,requests,input_tokens,output_tokens,cache_read_tokens,"
-                                "cache_write_1h_tokens,cost_micro_cents"));
-  TEST_ASSERT_FALSE(bad.headerOk());
-  TEST_ASSERT_FALSE(bad.addLine("2026-12-01,user_me,1,1,1,1,1,1"));
-}
-
-struct LineCollector {
-  std::vector<std::string> lines;
-};
-
-static void collectLine(void* ctx, const char* line, size_t len) {
-  static_cast<LineCollector*>(ctx)->lines.push_back(std::string(line, len));
-}
-
-void test_line_accumulator() {
-  LineCollector c;
-  LineAccumulator a(16);
-  TEST_ASSERT_TRUE(a.feed("a,b\r\nc\r\n", 8, collectLine, &c));
-  TEST_ASSERT_EQUAL_UINT(2, c.lines.size());
-  TEST_ASSERT_EQUAL_STRING("a,b", c.lines[0].c_str());
-  TEST_ASSERT_EQUAL_STRING("c", c.lines[1].c_str());
-  TEST_ASSERT_TRUE(a.finish(collectLine, &c));
-  TEST_ASSERT_EQUAL_UINT(2, c.lines.size());
-
-  LineCollector d;
-  LineAccumulator b(512);
-  TEST_ASSERT_TRUE(b.feed("head", 4, collectLine, &d));
-  TEST_ASSERT_TRUE(b.feed("er\ntail", 7, collectLine, &d));
-  TEST_ASSERT_EQUAL_UINT(1, d.lines.size());
-  TEST_ASSERT_EQUAL_STRING("header", d.lines[0].c_str());
-  TEST_ASSERT_TRUE(b.finish(collectLine, &d));
-  TEST_ASSERT_EQUAL_UINT(2, d.lines.size());
-  TEST_ASSERT_EQUAL_STRING("tail", d.lines[1].c_str());
-
-  LineCollector e;
-  LineAccumulator exact(4);
-  TEST_ASSERT_TRUE(exact.feed("abcd\n", 5, collectLine, &e));
-  TEST_ASSERT_EQUAL_UINT(1, e.lines.size());
-  TEST_ASSERT_EQUAL_STRING("abcd", e.lines[0].c_str());
-
-  LineCollector f;
-  LineAccumulator crlf(4);
-  TEST_ASSERT_TRUE(crlf.feed("abcd\r\n", 6, collectLine, &f));
-  TEST_ASSERT_EQUAL_UINT(1, f.lines.size());
-  TEST_ASSERT_EQUAL_STRING("abcd", f.lines[0].c_str());
-
-  LineCollector g;
-  LineAccumulator splitCr(16);
-  TEST_ASSERT_TRUE(splitCr.feed("a\r", 2, collectLine, &g));
-  TEST_ASSERT_TRUE(splitCr.feed("\nb", 2, collectLine, &g));
-  TEST_ASSERT_EQUAL_UINT(1, g.lines.size());
-  TEST_ASSERT_EQUAL_STRING("a", g.lines[0].c_str());
-  TEST_ASSERT_TRUE(splitCr.finish(collectLine, &g));
-  TEST_ASSERT_EQUAL_UINT(2, g.lines.size());
-  TEST_ASSERT_EQUAL_STRING("b", g.lines[1].c_str());
-
-  LineCollector h;
-  LineAccumulator tooLong(4);
-  TEST_ASSERT_FALSE(tooLong.feed("abcde\n", 6, collectLine, &h));
-  TEST_ASSERT_TRUE(tooLong.failed());
-  TEST_ASSERT_FALSE(tooLong.finish(collectLine, &h));
-  TEST_ASSERT_EQUAL_UINT(0, h.lines.size());
-}
-
 void test_parse_go_usage_json() {
   const char* ok =
       "{\"usage\":{"
@@ -278,6 +178,49 @@ void test_parse_go_usage_json() {
   TEST_ASSERT_EQUAL_INT(before.monthly.percent, u.monthly.percent);
   TEST_ASSERT_FALSE(parseGoUsageJson("not json", u));
   TEST_ASSERT_FALSE(parseGoUsageJson("{\"usage\":[]}", u));
+}
+
+void test_parse_usage_summary_json() {
+  const char* json =
+      "{\"totalRequests\":4321,\"totalInputTokens\":100,\"totalOutputTokens\":20,"
+      "\"totalCacheReadTokens\":5678000,\"totalCacheWrite5mTokens\":30,"
+      "\"totalCacheWrite1hTokens\":3,\"totalCostMicroCents\":1234000000,"
+      "\"services\":[{\"service\":\"inference\",\"totalRequests\":1,\"totalCostMicroCents\":2}],"
+      "\"comparison\":{\"current\":{\"totalCostMicroCents\":999,\"totalTokens\":999}}}";
+  MonthStats s;
+  TEST_ASSERT_TRUE(parseUsageSummaryJson(json, s) == ParseStatus::Ok);
+  TEST_ASSERT_EQUAL_UINT64(4321, s.requests);
+  TEST_ASSERT_EQUAL_UINT64(1234000000, s.costMicroCents);
+  TEST_ASSERT_EQUAL_UINT64(5678901, s.tokens);
+
+  const char* encoded =
+      "{\"totalRequests\":\"12\",\"totalCostMicroCents\":\"45000000\","
+      "\"totalInputTokens\":\"7\",\"totalOutputTokens\":null}";
+  TEST_ASSERT_TRUE(parseUsageSummaryJson(encoded, s) == ParseStatus::Ok);
+  TEST_ASSERT_EQUAL_UINT64(12, s.requests);
+  TEST_ASSERT_EQUAL_UINT64(45000000, s.costMicroCents);
+  TEST_ASSERT_EQUAL_UINT64(7, s.tokens);
+
+  const char* wide =
+      "{\"totalRequests\":2,\"totalCostMicroCents\":5000000000,"
+      "\"totalCacheReadTokens\":3000000000}";
+  TEST_ASSERT_TRUE(parseUsageSummaryJson(wide, s) == ParseStatus::Ok);
+  TEST_ASSERT_EQUAL_UINT64(5000000000ULL, s.costMicroCents);
+  TEST_ASSERT_EQUAL_UINT64(3000000000ULL, s.tokens);
+
+  const MonthStats before = s;
+  TEST_ASSERT_TRUE(parseUsageSummaryJson("{\"totalCostMicroCents\":1}", s) == ParseStatus::Invalid);
+  TEST_ASSERT_TRUE(parseUsageSummaryJson(
+      "{\"totalRequests\":1,\"totalCostMicroCents\":1,\"totalInputTokens\":-1}", s) ==
+      ParseStatus::Invalid);
+  TEST_ASSERT_TRUE(parseUsageSummaryJson(
+      "{\"totalRequests\":1,\"totalCostMicroCents\":1,"
+      "\"totalInputTokens\":18446744073709551615,\"totalOutputTokens\":1}", s) ==
+      ParseStatus::Invalid);
+  TEST_ASSERT_TRUE(parseUsageSummaryJson("nope", s) == ParseStatus::Invalid);
+  TEST_ASSERT_EQUAL_UINT64(before.requests, s.requests);
+  TEST_ASSERT_EQUAL_UINT64(before.costMicroCents, s.costMicroCents);
+  TEST_ASSERT_EQUAL_UINT64(before.tokens, s.tokens);
 }
 
 void test_parse_identity_json() {
@@ -462,24 +405,6 @@ void test_setup_form_merge_and_escape() {
                            htmlEscape("a&b<c>\"d\"'e'").c_str());
 }
 
-void test_csv_reordered_user_id_short_row() {
-  CsvMonthAggregator agg;
-  TEST_ASSERT_TRUE(agg.begin("2026-12-01", "user_me"));
-  TEST_ASSERT_TRUE(agg.addLine("day,requests,input_tokens,output_tokens,cache_read_tokens,"
-                               "cache_write_5m_tokens,cache_write_1h_tokens,cost_micro_cents,user_id"));
-  // All required columns present, trailing optional user_id missing: malformed, not OOB.
-  TEST_ASSERT_FALSE(agg.addLine("2026-12-05,1,1,1,1,1,1,1000000"));
-  MonthStats s = agg.stats();
-  TEST_ASSERT_EQUAL_UINT64(0, s.requests);
-  TEST_ASSERT_EQUAL_UINT64(0, s.costMicroCents);
-  // A complete row in the same layout is still accepted.
-  TEST_ASSERT_TRUE(agg.addLine("2026-12-06,2,10,20,30,4,5,50000000,user_me"));
-  s = agg.stats();
-  TEST_ASSERT_EQUAL_UINT64(2, s.requests);
-  TEST_ASSERT_EQUAL_UINT64(69, s.tokens);
-  TEST_ASSERT_EQUAL_UINT64(50000000, s.costMicroCents);
-}
-
 void test_http_status_headers_and_chunks() {
   int status = 0;
   TEST_ASSERT_TRUE(parseHttpStatusLine("HTTP/1.1 200 OK", status));
@@ -563,17 +488,14 @@ int main(int, char**) {
   RUN_TEST(test_go_lines);
   RUN_TEST(test_budget_lines);
   RUN_TEST(test_lines_fit_edges);
-  RUN_TEST(test_csv_month_aggregates);
-  RUN_TEST(test_csv_month_empty_and_bad_header);
-  RUN_TEST(test_line_accumulator);
   RUN_TEST(test_parse_go_usage_json);
+  RUN_TEST(test_parse_usage_summary_json);
   RUN_TEST(test_parse_identity_json);
   RUN_TEST(test_parse_current_budgets_json);
   RUN_TEST(test_parse_member_budgets_json);
   RUN_TEST(test_json_parsers_with_large_unrelated_fields);
   RUN_TEST(test_touch_logic);
   RUN_TEST(test_setup_form_merge_and_escape);
-  RUN_TEST(test_csv_reordered_user_id_short_row);
   RUN_TEST(test_http_status_headers_and_chunks);
   RUN_TEST(test_console_round_state);
   return UNITY_END();

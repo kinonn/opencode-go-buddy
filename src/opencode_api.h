@@ -18,7 +18,8 @@ struct ApiResult {
 
 ApiResult fetchGoUsage(const AppConfig& cfg, gobuddy::GoUsage& out);
 ApiResult fetchIdentity(const AppConfig& cfg, std::string& userId, std::string& workspaceId);
-ApiResult fetchMonthStats(const AppConfig& cfg, const std::string& userId,
-                          const std::string& monthStart, gobuddy::MonthStats& out);
+ApiResult fetchMonthStats(const AppConfig& cfg, const std::string& workspaceId,
+                          const std::string& userId, const std::string& monthStart,
+                          const std::string& today, gobuddy::MonthStats& out);
 ApiResult fetchBudget(const AppConfig& cfg, const std::string& workspaceId,
                       const std::string& userId, gobuddy::Budget& out);

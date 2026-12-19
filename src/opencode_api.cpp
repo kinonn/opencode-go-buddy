@@ -2,7 +2,6 @@
 
 #include <cstdio>
 
-#include <gobuddy/csv_month.h>
 #include <gobuddy/json_parse.h>
 
 #include "http_client.h"
@@ -11,7 +10,7 @@ namespace {
 
 const char* const kGoUsageUrl = "https://opencode.ai/inference/go/v1/usage";
 const char* const kMeUrl = "https://opencode.ai/console/api/v2/me";
-const char* const kUsageExportUrl = "https://opencode.ai/console/api/v2/usage/export";
+const char* const kUsageSummaryUrl = "https://opencode.ai/console/api/usage/summary";
 const char* const kCurrentBudgetsUrl = "https://opencode.ai/console/api/policies/current-budgets";
 const char* const kMemberBudgetsUrl = "https://opencode.ai/console/api/v2/budgets/members";
 
@@ -37,21 +36,6 @@ std::string urlEncode(const std::string& text) {
 
 ApiStatus classifyHttp(int status) {
   return (status == 401 || status == 403) ? ApiStatus::Auth : ApiStatus::Transient;
-}
-
-struct StatsStream {
-  gobuddy::CsvMonthAggregator agg;
-  bool beginOk;
-
-  StatsStream(const std::string& monthStart, const std::string& userId)
-      : agg(), beginOk(agg.begin(monthStart, userId)) {}
-};
-
-void statsLineCallback(void* ctx, const char* line, size_t len) {
-  StatsStream* stream = static_cast<StatsStream*>(ctx);
-  if (stream->beginOk) {
-    stream->agg.addLine(std::string(line, len));
-  }
 }
 
 }  // namespace
@@ -90,23 +74,27 @@ ApiResult fetchIdentity(const AppConfig& cfg, std::string& userId, std::string& 
   return ApiResult(ApiStatus::Ok, http.status);
 }
 
-ApiResult fetchMonthStats(const AppConfig& cfg, const std::string& userId,
-                          const std::string& monthStart, gobuddy::MonthStats& out) {
-  const std::string url =
-      std::string(kUsageExportUrl) + "?range=90d&user_id=" + urlEncode(userId);
-  StatsStream stream(monthStart, userId);
-  const int status = httpsGetLines(url, cfg.consoleKey, statsLineCallback, &stream);
-  if (status < 0) {
+ApiResult fetchMonthStats(const AppConfig& cfg, const std::string& workspaceId,
+                          const std::string& userId, const std::string& monthStart,
+                          const std::string& today, gobuddy::MonthStats& out) {
+  // Same summary query Console's My usage page sends for range=mtd, including
+  // legacy keys so Go-subscriber usage is not dropped.
+  const std::string url = std::string(kUsageSummaryUrl) + "?range=30d&from=" +
+                          urlEncode(monthStart) + "&to=" + urlEncode(today) +
+                          "&userId=" + urlEncode(userId) + "&includeLegacyKeys=true";
+  const HttpResult http = httpsGetJson(url, cfg.consoleKey, workspaceId, kJsonCap);
+  if (!http.transportOk) {
     return ApiResult(ApiStatus::Transient, 0);
   }
-  if (status != 200) {
-    return ApiResult(classifyHttp(status), status);
+  if (http.status != 200) {
+    return ApiResult(classifyHttp(http.status), http.status);
   }
-  if (!stream.agg.headerOk()) {
-    return ApiResult(ApiStatus::Transient, status);
+  gobuddy::MonthStats fresh;
+  if (gobuddy::parseUsageSummaryJson(http.body.c_str(), fresh) != gobuddy::ParseStatus::Ok) {
+    return ApiResult(ApiStatus::Transient, http.status);
   }
-  out = stream.agg.stats();
-  return ApiResult(ApiStatus::Ok, status);
+  out = fresh;
+  return ApiResult(ApiStatus::Ok, http.status);
 }
 
 ApiResult fetchBudget(const AppConfig& cfg, const std::string& workspaceId,

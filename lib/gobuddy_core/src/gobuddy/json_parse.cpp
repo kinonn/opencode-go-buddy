@@ -56,7 +56,7 @@ bool dollarsToMicrocents(double dollars, uint64_t& out) {
   return true;
 }
 
-bool parseMicroString(const char* text, uint64_t& out) {
+bool parseUintString(const char* text, uint64_t& out) {
   if (text == nullptr || *text == '\0') {
     return false;
   }
@@ -73,6 +73,20 @@ bool parseMicroString(const char* text, uint64_t& out) {
   }
   out = value;
   return true;
+}
+
+bool readUint(JsonVariantConst value, uint64_t& out) {
+  if (value.isNull()) {
+    return false;
+  }
+  if (value.is<uint64_t>()) {
+    out = value.as<uint64_t>();
+    return true;
+  }
+  if (value.is<const char*>()) {
+    return parseUintString(value.as<const char*>(), out);
+  }
+  return false;
 }
 
 bool parseMeter(JsonVariantConst value, GoMeter& out) {
@@ -267,9 +281,9 @@ ParseStatus parseMemberBudgetsJson(const char* json, const std::string& userId, 
     uint64_t spent = 0;
     int64_t resetsAt = 0;
     if (!limitVar.is<const char*>() ||
-        !parseMicroString(limitVar.as<const char*>(), limit) ||
+        !parseUintString(limitVar.as<const char*>(), limit) ||
         !item["spent_micro_cents"].is<const char*>() ||
-        !parseMicroString(item["spent_micro_cents"].as<const char*>(), spent) ||
+        !parseUintString(item["spent_micro_cents"].as<const char*>(), spent) ||
         !readIso(item["resets_at"], resetsAt)) {
       return ParseStatus::Invalid;
     }
@@ -277,6 +291,50 @@ ParseStatus parseMemberBudgetsJson(const char* json, const std::string& userId, 
     return ParseStatus::Ok;
   }
   return ParseStatus::Unavailable;
+}
+
+ParseStatus parseUsageSummaryJson(const char* json, MonthStats& out) {
+  if (json == nullptr) {
+    return ParseStatus::Invalid;
+  }
+  static const char* const kTokenFields[] = {
+      "totalInputTokens",        "totalOutputTokens",      "totalCacheReadTokens",
+      "totalCacheWrite5mTokens", "totalCacheWrite1hTokens"};
+  JsonDocument doc;
+  JsonDocument filter;
+  filter["totalRequests"] = true;
+  filter["totalCostMicroCents"] = true;
+  for (size_t i = 0; i < sizeof(kTokenFields) / sizeof(kTokenFields[0]); ++i) {
+    filter[kTokenFields[i]] = true;
+  }
+  if (deserializeJson(doc, json, DeserializationOption::Filter(filter))) {
+    return ParseStatus::Invalid;
+  }
+  JsonObjectConst root = doc.as<JsonObjectConst>();
+  if (root.isNull()) {
+    return ParseStatus::Invalid;
+  }
+  uint64_t requests = 0;
+  uint64_t cost = 0;
+  if (!readUint(root["totalRequests"], requests) ||
+      !readUint(root["totalCostMicroCents"], cost)) {
+    return ParseStatus::Invalid;
+  }
+  const uint64_t maxU64 = std::numeric_limits<uint64_t>::max();
+  uint64_t tokens = 0;
+  for (size_t i = 0; i < sizeof(kTokenFields) / sizeof(kTokenFields[0]); ++i) {
+    JsonVariantConst value = root[kTokenFields[i]];
+    if (value.isNull()) {
+      continue;
+    }
+    uint64_t part = 0;
+    if (!readUint(value, part) || tokens > maxU64 - part) {
+      return ParseStatus::Invalid;
+    }
+    tokens += part;
+  }
+  out = MonthStats(cost, requests, tokens);
+  return ParseStatus::Ok;
 }
 
 }  // namespace gobuddy

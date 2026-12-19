@@ -7,7 +7,6 @@
 #include <string>
 
 #include <gobuddy/http_wire.h>
-#include <gobuddy/line_accumulator.h>
 
 #include "certs.h"
 
@@ -244,19 +243,6 @@ struct JsonSink {
   }
 };
 
-struct CsvSink {
-  gobuddy::LineAccumulator acc;
-  gobuddy::LineCallback cb;
-  void* ctx;
-  CsvSink(gobuddy::LineCallback callback, void* context) : acc(512), cb(callback), ctx(context) {}
-  bool put(const uint8_t* data, size_t len) {
-    return acc.feed(reinterpret_cast<const char*>(data), len, cb, ctx);
-  }
-  bool finish() {
-    return acc.finish(cb, ctx);
-  }
-};
-
 // Opens the TLS connection, sends the request and reads the status line and
 // headers under the same deadline. On success, client is positioned at the
 // response body and meta is populated.
@@ -359,30 +345,4 @@ HttpResult httpsGetJson(const std::string& url, const std::string& bearer,
   result.status = meta.status;
   result.body.swap(sink.body);
   return result;
-}
-
-int httpsGetLines(const std::string& url, const std::string& bearer, LineCallback cb, void* ctx) {
-  if (!timeReady()) {
-    return -1;
-  }
-
-  WiFiClientSecure client;
-  uint32_t deadline = 0;
-  gobuddy::HttpResponseMeta meta;
-  if (!openAndReadHead(client, url, bearer, "", "text/csv", deadline, meta)) {
-    client.stop();
-    return -1;
-  }
-  if (meta.status != 200) {
-    client.stop();
-    return meta.status;
-  }
-
-  CsvSink sink(cb, ctx);
-  const BodyResult body = readBody(client, meta, deadline, sink);
-  client.stop();
-  if (body != BodyResult::Ok || !sink.finish()) {
-    return -1;
-  }
-  return meta.status;
 }

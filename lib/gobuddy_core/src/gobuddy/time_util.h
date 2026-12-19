@@ -14,6 +14,9 @@ void epochToUtcDate(int64_t epoch, int& year, unsigned& month, unsigned& day);
 // Writes "YYYY-MM-01" for the UTC month containing epoch (buffer size >= 11).
 void formatMonthStart(int64_t epoch, char out[11]);
 
+// Writes "YYYY-MM-DD" for the UTC date of epoch (buffer size >= 11).
+void formatUtcDate(int64_t epoch, char out[11]);
+
 // Writes e.g. "JAN 9" for the UTC date of epoch.
 void formatMonthDay(int64_t epoch, char* out, size_t outSize);
 

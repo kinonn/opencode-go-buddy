@@ -94,35 +94,26 @@ if ($me.Status -eq 200) {
 }
 
 Write-Host ''
-Write-Host '== [3] Usage export (current + previous UTC month) =='
+Write-Host '== [3] Console usage summary (month-to-date UTC, legacy keys included) =='
 if (-not [string]::IsNullOrEmpty($userId)) {
     $enc = [uri]::EscapeDataString($userId)
-    $url = "https://opencode.ai/console/api/v2/usage/export?range=90d&user_id=$enc"
-    $ex = Invoke-Capture -Uri $url -Headers @{ Authorization = "Bearer $consoleKey" } -Accept 'text/csv'
-    Write-Host ("HTTP " + $ex.Status)
-    if ($ex.Status -eq 200) {
+    $now = [DateTime]::UtcNow
+    $monthStart = $now.ToString('yyyy-MM-01')
+    $todayDate = $now.ToString('yyyy-MM-dd')
+    $url = "https://opencode.ai/console/api/usage/summary?range=30d&from=$monthStart&to=$todayDate&userId=$enc&includeLegacyKeys=true"
+    $sumHeaders = @{ Authorization = "Bearer $consoleKey" }
+    if (-not [string]::IsNullOrEmpty($workspaceId)) { $sumHeaders['x-org-id'] = $workspaceId }
+    $sm = Invoke-Capture -Uri $url -Headers $sumHeaders
+    Write-Host ("HTTP " + $sm.Status)
+    if ($sm.Status -eq 200) {
         try {
-            $csv = Body-Text $ex.Body
-            $rows = @($csv | ConvertFrom-Csv)
-            $now = [DateTime]::UtcNow
-            $monthStart = $now.ToString('yyyy-MM-01')
-            $prevStart = $now.AddMonths(-1).ToString('yyyy-MM-01')
-            [int64]$curReq = 0; [int64]$curTok = 0; [double]$curCost = 0.0; $curRows = 0
-            [int64]$prevReq = 0; [int64]$prevTok = 0; [double]$prevCost = 0.0; $prevRows = 0
-            foreach ($row in $rows) {
-                $day = [string]$row.day
-                if ([string]::IsNullOrEmpty($day)) { continue }
-                $req = To-Num $row.requests
-                $tok = (To-Num $row.input_tokens) + (To-Num $row.output_tokens) + (To-Num $row.cache_read_tokens) + (To-Num $row.cache_write_5m_tokens) + (To-Num $row.cache_write_1h_tokens)
-                $cost = (To-Num $row.cost_micro_cents) / 100000000.0
-                if ($day -ge $monthStart) {
-                    $curReq += $req; $curTok += $tok; $curCost += $cost; $curRows++
-                } elseif ($day -ge $prevStart -and $day -lt $monthStart) {
-                    $prevReq += $req; $prevTok += $tok; $prevCost += $cost; $prevRows++
-                }
-            }
-            Write-Host ("  month-to-date since {0} UTC: rows={1} requests={2} tokens={3} cost=`${4:N2}" -f $monthStart, $curRows, $curReq, $curTok, $curCost)
-            Write-Host ("  previous UTC month: rows={0} requests={1} tokens={2} cost=`${3:N2}" -f $prevRows, $prevReq, $prevTok, $prevCost)
+            $j = (Body-Text $sm.Body) | ConvertFrom-Json
+            $requests = To-Num $j.totalRequests
+            $tokens = (To-Num $j.totalInputTokens) + (To-Num $j.totalOutputTokens) + (To-Num $j.totalCacheReadTokens) + (To-Num $j.totalCacheWrite5mTokens) + (To-Num $j.totalCacheWrite1hTokens)
+            $cost = 0.0
+            if ($null -ne $j.totalCostMicroCents) { $cost = [double]$j.totalCostMicroCents / 100000000.0 }
+            Write-Host ("  {0}..{1}: cost=`${2:F2} requests={3} tokens={4}" -f $monthStart, $todayDate, $cost, $requests, $tokens)
+            Write-Host '  Match against Console My usage with ?range=mtd (This month). Without ?range= it shows Today instead.'
         } catch {
             Write-Host ("  parse error: " + $_.Exception.Message)
         }

@@ -236,9 +236,12 @@ void pollConsole(uint32_t ms, time_t now) {
   }
 
   char monthStart[11];
+  char today[11];
   gobuddy::formatMonthStart(static_cast<int64_t>(now), monthStart);
+  gobuddy::formatUtcDate(static_cast<int64_t>(now), today);
   gobuddy::MonthStats freshStats;
-  const ApiResult statsResult = fetchMonthStats(app.cfg, app.userId, monthStart, freshStats);
+  const ApiResult statsResult =
+      fetchMonthStats(app.cfg, app.workspaceId, app.userId, monthStart, today, freshStats);
   bool statsAuth = false;
   if (statsResult.status == ApiStatus::Ok) {
     app.stats = freshStats;

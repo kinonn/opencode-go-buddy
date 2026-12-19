@@ -61,7 +61,7 @@ Go Buddy uses two separate **personal** API keys, both created in the same Conso
 | Key | Used for | Permissions |
 |---|---|---|
 | **Go API key** | Page 1 (`GET /inference/go/v1/usage`) | **Models: Read** only |
-| **Console API key** | Page 2 (identity, usage export, budget) | **Usage: Read**, **Spend limits: Read** only |
+| **Console API key** | Page 2 (identity, usage summary, budget) | **Usage: Read**, **Spend limits: Read** only |
 
 Permission labels in the Console have changed over time: **Restricted** was previously called **Custom**, and **Spend limits** was previously **Budgets**. Match by resource and level. Use personal keys for both. Page 2 specifically requires a personal Console key because the budget and usage belong to you as a member; service-account keys are rejected there.
 
@@ -109,7 +109,7 @@ Permission labels in the Console have changed over time: **Restricted** was prev
    Remove-Item Env:GO_KEY, Env:CONSOLE_KEY
    ```
 
-   Sections `[1] Go usage` and `[2] Console identity` should return HTTP 200, with `[2]` showing `credential.kind = personal_key`. See [Live API probe](#live-api-probe-run-locally) for the budget and usage-export checks.
+   Sections `[1] Go usage` and `[2] Console identity` should return HTTP 200, with `[2]` showing `credential.kind = personal_key`. See [Live API probe](#live-api-probe-run-locally) for the usage-summary and budget checks.
 
 When a key expires or is revoked, only its page shows an auth error (`GO KEY ERROR` or `CONSOLE KEY ERROR`). Enter replacement keys through the 3-second-hold setup portal; blank fields keep existing values. Keys are stored in plaintext NVS (see [Limits and security](#limits-and-security)).
 
@@ -127,13 +127,13 @@ Optional clean start before flashing: `pio run -e esp32c3 -t erase`.
 
 ### Native tests
 
-The pure logic (UTC handling, formatting/line fitting, CSV month aggregation, JSON parsing, touch timing, portal form rules) runs on the host with Unity.
+The pure logic (UTC handling, formatting/line fitting, JSON parsing, touch timing, portal form rules) runs on the host with Unity.
 
 - If `gcc` is on your PATH: `pio test -e native`
 - On Windows without a system GCC (how this repo was verified): install the MinGW toolchain once with `pio platform install windows_x86`, then run `powershell -ExecutionPolicy Bypass -File tools\test-native.ps1` (it prepends `.platformio\packages\toolchain-gccmingw32\bin` to PATH).
 - Combined check: `powershell -ExecutionPolicy Bypass -File tools\verify.ps1` runs the native tests and then `pio run -e esp32c3`.
 
-Toolchain versions used: PlatformIO Core 6.1.19, `espressif32` 6.11.0 (arduino-esp32 2.0.17), Adafruit SSD1306 2.5.18, Adafruit GFX 2.0.1, ArduinoJson 7.4.3.
+Toolchain versions used: PlatformIO Core 6.2.0 (`~\.platformio\penv\Scripts\pio.exe`), `espressif32` 6.11.0 (arduino-esp32 2.0.17), Adafruit SSD1306 2.5.18, Adafruit GFX 2.0.1, ArduinoJson 7.4.3. An older PlatformIO 6.1.19 on PATH fails to create `.d` dependency directories for ESP32-C3 builds on Windows.
 
 ## First-time setup
 
@@ -184,11 +184,13 @@ Data source: `GET https://opencode.ai/inference/go/v1/usage` with the Go key.
 - `MONTHLY BUDGET $50.00` — limit of the member's monthly Console budget.
 - `LEFT $50.00/$50.00` — `max(0, limit − spent) / limit`; the bar fills by `spent / limit` (empty at $0 spent, full when reached). It clamps at 100%.
 - `SPENT $0.00 RST JAN 1` — spent against that budget and its UTC reset date (monthly Console budgets reset on the 1st).
-- `COST`, `REQ`, `TOKENS` — your month-to-date UTC usage, independent of the budget:
-  - **Cost** = sum of `cost_micro_cents` in the current UTC month divided by 100,000,000 (dollars). This is the Console usage amount, including Go usage inside the plan; it can be non-zero while budget `spent` is `$0.00`, because in-plan Go usage does not count against Console budgets.
-  - **Requests** = sum of `requests`.
-  - **Tokens** = `input_tokens + output_tokens + cache_read_tokens + cache_write_5m_tokens + cache_write_1h_tokens`. Output already includes reasoning tokens.
+- `COST`, `REQ`, `TOKENS` — your month-to-date UTC usage, matching Console **My usage** when **This month** (`?range=mtd`) is selected:
+  - **Cost** = `totalCostMicroCents / 100,000,000` (dollars). This is the Console usage amount, including Go usage inside the plan; it can be non-zero while budget `spent` is `$0.00`, because in-plan Go usage does not count against Console budgets.
+  - **Requests** = `totalRequests`.
+  - **Tokens** = `totalInputTokens + totalOutputTokens + totalCacheReadTokens + totalCacheWrite5mTokens + totalCacheWrite1hTokens`. Output already includes reasoning tokens.
+  - The query sets `range=30d`, `from=YYYY-MM-01`, `to=YYYY-MM-DD` (UTC), and `includeLegacyKeys=true`, exactly like Console's My usage page for a Go subscriber. Legacy keys matter: Console includes that usage, while the public CSV export omits it.
   - Large numbers are compacted (`1.3K`, `5.7M`). Money shows `<$0.01` for positive sub-cent amounts. Each line adapts (drop cents, then compact) so it fits 21 columns.
+  - Console's `/usage/me` URL **without** `?range=` shows **Today** (since local midnight), not month-to-date. Add `?range=mtd` (or pick **This month**) when comparing with page 2.
 
 ### Data sources
 
@@ -196,24 +198,24 @@ Data source: `GET https://opencode.ai/inference/go/v1/usage` with the Go key.
 |---|---|
 | Go meters | `GET https://opencode.ai/inference/go/v1/usage` |
 | Member identity | `GET https://opencode.ai/console/api/v2/me` — must return `credential.kind == "personal_key"`; gives `credential.user.id` and `workspace.id` |
-| Month-to-date stats | `GET https://opencode.ai/console/api/v2/usage/export?range=90d&user_id=<id>` — streamed CSV, filtered to `day >= YYYY-MM-01` (UTC). 90 days is used because a 31-day month does not fit in the 30d export. |
+| Month-to-date stats | `GET https://opencode.ai/console/api/usage/summary?range=30d&from=YYYY-MM-01&to=YYYY-MM-DD&userId=<id>&includeLegacyKeys=true` with `x-org-id: workspace.id`; same query Console's My usage page sends for **This month** |
 | Monthly budget | `GET https://opencode.ai/console/api/policies/current-budgets` (internal endpoint used by OpenCode's own Usage dialog) with `x-org-id: workspace.id`; if that returns 403/404 or an empty array, falls back to `GET https://opencode.ai/console/api/v2/budgets/members` |
 
-The budget endpoints are the least stable part of the stack: one is internal and the other is marked deprecated in the public OpenAPI. If neither works for your account, page 2 shows `MONTHLY BUDGET N/A / BUDGET UNAVAILABLE` while still showing Cost / Requests / Tokens. The probe below is intended to confirm which source works with your keys.
+The usage-summary and current-budgets endpoints are internal and undocumented (the public budgets fallback is deprecated). If the summary fails, page 2 keeps the last good stats; if neither budget endpoint works for your account, page 2 shows `MONTHLY BUDGET N/A / BUDGET UNAVAILABLE` while still showing Cost / Requests / Tokens. The probe below is intended to confirm these sources with your keys.
 
 ### Refresh, errors and staleness
 
 - Go usage polls every 60 s; Console identity (once), stats and budget poll every 300 s. Both poll immediately after boot, after Wi-Fi reconnects, and when the UTC date changes. Countdowns tick locally every minute.
 - Time syncs with NTP at boot/reconnect, and is resynchronized every 6 h. HTTPS is only attempted once UTC time is valid.
 - **Auth errors (401/403 or a non-personal Console key)** replace only the affected page with `GO KEY ERROR` / `CONSOLE KEY ERROR`, the HTTP code, and `HOLD 3S TO SET UP`. The other page stays usable. Auth retries happen every 300 s; saving keys through the portal reboots the device.
-- **Transient failures** (Wi-Fi loss, DNS/TLS/timeouts, 429/5xx, malformed or partial responses) keep the last good values on the affected page and draw a 3×3 stale marker at the bottom-right. With no data yet, a status message is shown instead (`WIFI LOST ...`, `SYNCING TIME...`, `NO GO DATA YET ...`, `CONSOLE DATA UNAVAILABLE`). Backoff doubles per source up to 30 minutes and resets on success. Partial CSV streams never overwrite the last good totals.
+- **Transient failures** (Wi-Fi loss, DNS/TLS/timeouts, 429/5xx, malformed responses) keep the last good values on the affected page and draw a 3×3 stale marker at the bottom-right. With no data yet, a status message is shown instead (`WIFI LOST ...`, `SYNCING TIME...`, `NO GO DATA YET ...`, `CONSOLE DATA UNAVAILABLE`). Backoff doubles per source up to 30 minutes and resets on success. Invalid bodies never overwrite the last good totals.
 - An encrypted TLS connection is always used (`WiFiClientSecure` with the GTS Root R4 PEM, redirects never followed because the request is built directly against `opencode.ai`). `setInsecure()` is never used.
 - Each HTTPS request runs under **one 15-second budget** (5 s TCP connect timeout, 10 s TLS handshake timeout, then non-blocking reads against the same deadline for status, headers and body). A stalled connection or body aborts instead of hanging the main loop.
-- Non-2xx response bodies are never read; only the status code is used. JSON bodies are capped (16 KB for usage/identity, 32 KB for budgets) and streamed response bodies are bounded by the same deadline.
+- Non-2xx response bodies are never read; only the status code is used. JSON bodies are capped (16 KB for Go usage and identity, 32 KB for Console usage summary and budgets) and response bodies are bounded by the same deadline.
 
 ## Live API probe (run locally)
 
-`tools/probe.ps1` checks your keys and live API shapes without putting the keys on the OLED or in chat. It prints only status codes, IDs, budget numbers and aggregated totals.
+`tools/probe.ps1` checks your keys and live API shapes without putting the keys on the OLED or in chat. It prints only status codes, IDs, budget numbers and usage totals.
 
 ```powershell
 $env:GO_KEY="..."       # your Go API key
@@ -225,7 +227,7 @@ What to check in its output:
 
 1. **Go usage** returns HTTP 200 with `rolling`, `weekly`, `monthly` values.
 2. **`/api/v2/me`** returns HTTP 200, `credential.kind = personal_key`, and non-empty `workspace.id` / `user.id`.
-3. **Usage export** month-to-date `requests`, `tokens` and `cost` match the Cost / Requests / Tokens cards in Console Activity for the same moment (within rollup delay). If Tokens differs, check the token-column sum in `lib/gobuddy_core/src/gobuddy/csv_month.cpp` and adjust it and `test_csv_month_aggregates`.
+3. **Console usage summary** returns HTTP 200, and its `cost`, `requests` and `tokens` match the **Cost / Requests / Tokens** cards in Console **My usage** with **This month** selected (`https://opencode.ai/console/wrk_.../usage/me?range=mtd`). The summary includes legacy keys (`includeLegacyKeys=true`), which the device and probe both use. If Tokens differs for the same range, check the five-field token sum in `json_parse.cpp` and `test_parse_usage_summary_json`.
 4. **Current budgets (internal)** returns HTTP 200 with your monthly budget, or 403/404.
 5. **Member budgets (public)** returns HTTP 200 with your `user_id` entry, or 403/404.
 
@@ -235,18 +237,18 @@ At least one of (4)/(5) should return your monthly budget (limit, spent, reset).
 
 Automated checks performed in this repo:
 
-- `pio test -e native` (through `tools\test-native.ps1`): 19 tests PASS — UTC parsing/labels, countdown/money/compact formats, exact page lines and 21-column edge cases, CSV aggregation (including reordered `user_id` short-row bounds), line splitting, JSON parsing for Go/identity/budgets with filters and large unrelated fields, HTTP status/header/chunk-line parsing, Console auth/backoff state, touch timing, setup form merge/escape.
+- `pio test -e native` (through `tools\test-native.ps1`): 16 tests PASS — UTC parsing/labels/date formatting, countdown/money/compact formats, exact page lines and 21-column edge cases, JSON parsing for Go/identity/usage summary/budgets with filters and large unrelated fields, HTTP status/header/chunk parsing, Console auth/backoff state, touch timing, setup form merge/escape.
 - `pio run -e esp32c3`: SUCCESS (arduino-esp32 2.0.17, 320 KB RAM / 4 MB flash target; ~12.7% RAM, ~76% of the 1.25 MB app partition).
 
 Pending user-side checks (not run in this environment):
 
 | Check | Status |
 |---|---|
-| Run `tools\probe.ps1` with real keys; confirm identity, budget source and that CSV totals match Console | Awaiting user run |
+| Run `tools\probe.ps1` with real keys; confirm identity, budget source and that usage-summary totals match Console | Awaiting user run |
 | Flash on hardware (`pio run -e esp32c3 -t upload`) | Awaiting hardware |
 | Fresh boot shows setup AP/password/URL; blank-key form rejected; saved config reboots into Wi-Fi join | Awaiting hardware |
 | Page 1 values match the Go endpoint for all three windows | Awaiting hardware |
-| Tap flips pages; page 2 budget and month-to-date Cost/Requests/Tokens match Console | Awaiting hardware |
+| Tap flips pages; page 2 budget and month-to-date Cost/Requests/Tokens match Console My usage (This month) | Awaiting hardware |
 | Countdowns tick each minute; bars reflect percent used and spent fraction | Awaiting hardware |
 | Hold 3 s opens setup without toggling; 1.5 s hold does nothing; blank fields keep existing keys | Awaiting hardware |
 | Invalid Console key → `CONSOLE KEY ERROR` on page 2 only; service-account key → `USE PERSONAL KEY`; restoring recovers | Awaiting hardware |
@@ -264,6 +266,7 @@ Pending user-side checks (not run in this environment):
 | `GO KEY ERROR 401/403` on page 1 | Go key is invalid/expired, belongs to a workspace without Go, or lacks the `Models` permission `/usage` needs. Verify it with the curl command in [Keys you need](#keys-you-need), then re-enter a valid key through the portal. |
 | `CONSOLE KEY ERROR` on page 2 | Console key invalid/expired or missing Usage: Read / Spend limits: Read. `USE PERSONAL KEY` means a service-account key was used; create a personal key. |
 | `MONTHLY BUDGET N/A / BUDGET UNAVAILABLE` | Neither budget endpoint returned a budget for your member. Cost/Requests/Tokens still work. Run the probe to see which endpoint answered. |
+| Page 2 Cost/Requests/Tokens differ from Console | Console `/usage/me` without `?range=` shows **Today** (since local midnight), not month-to-date. Pick **This month** or open `/usage/me?range=mtd`. The device sends the same summary query with `includeLegacyKeys=true`; the public CSV export omits legacy-key usage. |
 | Values look frozen with a small dot bottom-right | Stale marker: the last fetch failed transiently (Wi-Fi, DNS, timeout, 429/5xx). The device keeps the last good values and retries with backoff. |
 | A quick tap was ignored | A blocking HTTPS call may have been in progress (up to 15 s timeout, usually ~1 s). Tap again; see Limits. |
 | SuperMini LED glows faintly | On some boards it is tied to GPIO 8 (I²C SDA) and follows bus traffic; cosmetic. |
@@ -273,9 +276,9 @@ Pending user-side checks (not run in this environment):
 - **Plaintext NVS**: keys are stored unencrypted in flash. Physical access to the board can recover them. Use a restricted Console personal key (Usage: Read + Spend limits: Read) and rotate via the setup portal if the device is lost. Flash encryption is not enabled.
 - **3 s hold opens the portal**: anyone with physical access can reconfigure the device. The AP is WPA2-protected with the fixed password shown on the OLED and in this README; it is not a secret from someone holding the device.
 - **Blocking HTTP**: network calls run in the main loop; a tap that happens entirely during a fetch may be missed. Marked with `# ponytail:` in `src/main.cpp`; ISR-captured touch is the upgrade path.
-- **90-day CSV every 5 minutes**: intentionally simple for one member's usage; it ignores incremental sync. Console rate limits (300 req/min) are far away.
+- **Usage summary every 5 minutes**: fetches the same internal Console summary endpoint (`/console/api/usage/summary`) its My usage page uses, with `includeLegacyKeys=true`. Console rate limits (300 req/min) are far away.
 - **UTC only**: dates, countdowns and month-to-date windows are UTC. Local time zones are intentionally not applied.
-- **Budget endpoints may change**: the internal endpoint is undocumented and the fallback is deprecated. The UI degrades to `BUDGET UNAVAILABLE` instead of inventing numbers.
+- **Stats and budget endpoints may change**: the usage-summary and current-budgets endpoints are internal and undocumented, and the public budgets fallback is deprecated. The UI degrades to stale data or `BUDGET UNAVAILABLE` instead of inventing numbers.
 - **No OTA, battery, LED, audio visualizer, games or clock animations**. Flashing and updates are over USB.
 - **GTS Root R4 trust anchor**: if `opencode.ai` ever moves to another CA, TLS fails closed and the PEM in `src/certs.h` must be updated.
 
@@ -283,7 +286,7 @@ Pending user-side checks (not run in this environment):
 
 ```
 platformio.ini
-lib/gobuddy_core/           pure host-testable logic (UTC, format, CSV, JSON parse, touch, setup form)
+lib/gobuddy_core/           pure host-testable logic (UTC, format, JSON parse, touch, setup form)
 src/                        ESP32 firmware (HTTP, API adapters, portal, touch, UI, main)
 test/test_core/             Unity native tests
 tools/probe.ps1             live API probe (keys from environment only)

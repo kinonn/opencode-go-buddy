@@ -121,6 +121,13 @@ void formatMonthStart(int64_t epoch, char out[11]) {
   std::snprintf(out, 11, "%04d-%02u-01", year, month);
 }
 
+void formatUtcDate(int64_t epoch, char out[11]) {
+  int year = 0;
+  unsigned month = 0, day = 0;
+  epochToUtcDate(epoch, year, month, day);
+  std::snprintf(out, 11, "%04d-%02u-%02u", year, month, day);
+}
+
 void formatMonthDay(int64_t epoch, char* out, size_t outSize) {
   if (out == nullptr || outSize == 0) {
     return;

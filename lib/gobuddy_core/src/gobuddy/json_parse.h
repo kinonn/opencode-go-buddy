@@ -30,6 +30,12 @@ bool parseIdentityJson(const char* json, IdentityInfo& out);
 // entry, falling back to lowest remaining entry.
 ParseStatus parseCurrentBudgetsJson(const char* json, Budget& out);
 
+// Parses the internal Console usage summary for a period. Requires
+// totalRequests and totalCostMicroCents; token fields are optional and summed.
+// Numbers may be JSON numbers or unsigned decimal strings. Invalid input
+// leaves out untouched.
+ParseStatus parseUsageSummaryJson(const char* json, MonthStats& out);
+
 // Parses /api/v2/budgets/members and selects userId's entry. Null/absent limit
 // or missing user => Unavailable; malformed matching entry/JSON => Invalid.
 ParseStatus parseMemberBudgetsJson(const char* json, const std::string& userId, Budget& out);
