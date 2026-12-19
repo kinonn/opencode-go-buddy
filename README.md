@@ -133,7 +133,7 @@ The pure logic (UTC handling, formatting/line fitting, JSON parsing, touch timin
 - On Windows without a system GCC (how this repo was verified): install the MinGW toolchain once with `pio platform install windows_x86`, then run `powershell -ExecutionPolicy Bypass -File tools\test-native.ps1` (it prepends `.platformio\packages\toolchain-gccmingw32\bin` to PATH).
 - Combined check: `powershell -ExecutionPolicy Bypass -File tools\verify.ps1` runs the native tests and then `pio run -e esp32c3`.
 
-Toolchain versions used: PlatformIO Core 6.2.0 (`~\.platformio\penv\Scripts\pio.exe`), `espressif32` 6.11.0 (arduino-esp32 2.0.17), Adafruit SSD1306 2.5.18, Adafruit GFX 2.0.1, ArduinoJson 7.4.3. An older PlatformIO 6.1.19 on PATH fails to create `.d` dependency directories for ESP32-C3 builds on Windows.
+Toolchain versions used: PlatformIO Core 6.2.0, `espressif32` 6.11.0 (arduino-esp32 2.0.17), Adafruit SSD1306 2.5.18, Adafruit GFX 2.0.1, ArduinoJson 7.4.3.
 
 ## First-time setup
 
