@@ -56,16 +56,62 @@ Notes:
 
 ## Keys you need
 
-The device stores two keys in NVS.
+Go Buddy uses two separate **personal** API keys, both created in the same Console workspace. Keep them separate: the Go key cannot call models, and the Console key can only read usage and budget data, not run inference.
 
-1. **Go API key**: the key you already use for OpenCode Go (personal API key with model/inference access). Used for `GET https://opencode.ai/inference/go/v1/usage`.
-2. **Console personal API key**: create it in the OpenCode Console under your account's **API keys** (not a service-account key) with **Custom** permissions:
-   - **Usage: Read**
-   - **Spend limits: Read**
+| Key | Used for | Permissions |
+|---|---|---|
+| **Go API key** | Page 1 (`GET /inference/go/v1/usage`) | **Models: Read** only |
+| **Console API key** | Page 2 (identity, usage export, budget) | **Usage: Read**, **Spend limits: Read** only |
 
-   Everything else should stay off. Do not give it Full access or write scopes. It must be a **personal** key because the budget and usage shown are the member's own. The device rejects service-account keys on the Console side.
+Permission labels in the Console have changed over time: **Restricted** was previously called **Custom**, and **Spend limits** was previously **Budgets**. Match by resource and level. Use personal keys for both. Page 2 specifically requires a personal Console key because the budget and usage belong to you as a member; service-account keys are rejected there.
 
-Pick an expiry you are comfortable with. When the Console key expires or is revoked, page 2 shows an auth error while page 1 keeps working. Keys are stored in plaintext NVS (see [Limits](#limits-and-security)).
+### 1. Create the Go API key
+
+1. Sign in at [opencode.ai/console](https://opencode.ai/console) and select the workspace with your active **Go** or **Go Plus** subscription. (On Go Teams, any member's personal key in that workspace works.)
+2. Open the account menu (top-right) → **Account** → **Personal API keys** → **Add API key**. Some UI versions label the menu item **API keys**; owners and admins may also use **API › API keys** in the sidebar.
+3. Set:
+   - **Workspace:** the workspace with the Go subscription.
+   - **Key name:** for example `Go Buddy - Go usage`.
+   - **Expiration:** a bounded lifetime you are comfortable with (for example 90 or 180 days). When it expires, page 1 shows a key error; create a new key and re-enter it through the setup portal.
+   - **Permissions:** **Restricted** (older label: **Custom**), with **Models: Read** and **every other resource set to None** (Usage, Spend limits/Budgets, Members, Providers, Billing, Workspace settings, SSO, Service accounts, API keys).
+4. Do not use the **Models only**, **All**/**Full access**, or **Read only** presets: those allow model calls or read every resource. Do not grant **Models: Request** unless the check below shows `Read` is insufficient.
+5. Click **Create**/**Add API key**. The full key (`oc_sk_...`) is shown only once; copy it to a password manager. Never put it in chat, a screenshot, or source control.
+6. Verify it locally before entering it on the device:
+
+   ```powershell
+   $env:GO_KEY = "oc_sk_..."
+   curl.exe -sS -i https://opencode.ai/inference/go/v1/usage `
+     -H "Authorization: Bearer $env:GO_KEY" `
+     -H "Accept: application/json"
+   Remove-Item Env:GO_KEY
+   ```
+
+   Expected: **HTTP 200** with `usage.rolling`, `usage.weekly` and `usage.monthly` objects.
+   - **401:** missing, invalid, revoked or expired key.
+   - **403 `EntitlementError` / "OpenCode Go subscription required":** the key's workspace has no active Go subscription. Check the selected workspace, or use your own member key on Go Teams.
+   - **403 permission/scope error:** OpenCode's docs do not publish a scope requirement for `/usage`. If `Models: Read` is rejected, create a dedicated key with **Models: Request** (or reuse the key you already use for Go). Do not jump to All/Full access.
+
+### 2. Create the Console API key
+
+1. In the same Console, go to **Account** → **Personal API keys** → **Add API key**.
+2. Set:
+   - **Workspace:** the same workspace that holds your Go subscription and monthly member budget.
+   - **Key name:** for example `Go Buddy - Console usage`.
+   - **Expiration:** the same bounded lifetime choice.
+   - **Permissions:** **Restricted** (older label: **Custom**), with **Usage: Read** and **Spend limits: Read** (older label: **Budgets: Read**); set **everything else to None**, including Models.
+3. Create it and copy the key immediately. This must be a **personal** key, not a service-account key.
+4. Verify both keys together with the probe:
+
+   ```powershell
+   $env:GO_KEY = "oc_sk_..."        # Go key
+   $env:CONSOLE_KEY = "oc_sk_..."   # Console key
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools\probe.ps1
+   Remove-Item Env:GO_KEY, Env:CONSOLE_KEY
+   ```
+
+   Sections `[1] Go usage` and `[2] Console identity` should return HTTP 200, with `[2]` showing `credential.kind = personal_key`. See [Live API probe](#live-api-probe-run-locally) for the budget and usage-export checks.
+
+When a key expires or is revoked, only its page shows an auth error (`GO KEY ERROR` or `CONSOLE KEY ERROR`). Enter replacement keys through the 3-second-hold setup portal; blank fields keep existing values. Keys are stored in plaintext NVS (see [Limits and security](#limits-and-security)).
 
 ## Build and flash
 
@@ -102,7 +148,7 @@ Toolchain versions used: PlatformIO Core 6.1.19, `espressif32` 6.11.0 (arduino-e
    ```
 
 3. Join the **GoBuddy-Setup** Wi-Fi network from a phone or PC (password `gobuddy-setup`). The captive portal normally opens automatically; otherwise browse to `http://192.168.4.1`.
-4. Enter the 2.4 GHz Wi-Fi SSID and password, the Go API key and the Console personal API key. Save; the device reboots and joins Wi-Fi.
+4. Enter the 2.4 GHz Wi-Fi SSID and password, the Go API key and the Console personal API key (see [Keys you need](#keys-you-need)). Save; the device reboots and joins Wi-Fi.
 5. Page 1 appears by default. Quick-tap the touch pad to flip to page 2.
 
 Re-opening setup later: **hold the touch pad for 3 seconds** while the device is running. It disconnects, shows the setup screen and starts the `GoBuddy-Setup` AP again. Blank secret fields keep the previously saved values, so this is also how you rotate keys. The portal times out after 5 minutes and reboots.
@@ -215,7 +261,7 @@ Pending user-side checks (not run in this environment):
 | Screen is mirrored or offset | Your 0.96" module may be an SH1106/SH1107 variant rather than SSD1306; this firmware targets SSD1306 128×64 at `0x3C`. |
 | Setup AP not visible | Hold the touch pad 3 s; confirm TTP223 VCC/GND and signal on GPIO 7; ensure the sensor is in momentary active-high mode. |
 | Wi-Fi will not connect | ESP32-C3 needs a **2.4 GHz** network; check SSID/password via the 3 s hold portal; move closer to the router. |
-| `GO KEY ERROR 401/403` on page 1 | Go key is invalid/expired or lacks model access. Re-enter it through the portal. |
+| `GO KEY ERROR 401/403` on page 1 | Go key is invalid/expired, belongs to a workspace without Go, or lacks the `Models` permission `/usage` needs. Verify it with the curl command in [Keys you need](#keys-you-need), then re-enter a valid key through the portal. |
 | `CONSOLE KEY ERROR` on page 2 | Console key invalid/expired or missing Usage: Read / Spend limits: Read. `USE PERSONAL KEY` means a service-account key was used; create a personal key. |
 | `MONTHLY BUDGET N/A / BUDGET UNAVAILABLE` | Neither budget endpoint returned a budget for your member. Cost/Requests/Tokens still work. Run the probe to see which endpoint answered. |
 | Values look frozen with a small dot bottom-right | Stale marker: the last fetch failed transiently (Wi-Fi, DNS, timeout, 429/5xx). The device keeps the last good values and retries with backoff. |
