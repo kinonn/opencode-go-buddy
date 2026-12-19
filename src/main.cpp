@@ -4,6 +4,7 @@
 #include <ctime>
 #include <string>
 
+#include <gobuddy/console_state.h>
 #include <gobuddy/format.h>
 #include <gobuddy/time_util.h>
 
@@ -190,23 +191,20 @@ void pollGo(uint32_t ms) {
 }
 
 void finishConsoleRound(uint32_t ms, bool roundAuth, int roundAuthCode, bool roundTransient) {
+  const gobuddy::ConsoleRoundKind kind =
+      roundAuth ? gobuddy::ConsoleRoundKind::Auth
+                : (roundTransient ? gobuddy::ConsoleRoundKind::Transient : gobuddy::ConsoleRoundKind::Clean);
+  const gobuddy::ConsoleRoundState previous(app.consoleAuth, app.consoleAuthCode, app.consoleIntervalMs);
+  const gobuddy::ConsoleRoundState next =
+      gobuddy::nextConsoleRoundState(previous, kind, roundAuthCode, kConsoleBaseMs, kAuthRetryMs, kMaxBackoffMs);
+  app.consoleAuth = next.auth;
+  app.consoleAuthCode = next.authCode;
+  app.consoleIntervalMs = next.intervalMs;
+  app.nextConsoleAt = ms + next.intervalMs;
   app.dirty = true;
   if (roundAuth) {
-    app.consoleAuth = true;
-    app.consoleAuthCode = roundAuthCode;
-    app.consoleIntervalMs = kAuthRetryMs;
-    app.nextConsoleAt = ms + kAuthRetryMs;
     Serial.printf("[console] auth error (%d)\n", roundAuthCode);
-    return;
   }
-  app.consoleAuth = false;
-  app.consoleAuthCode = 0;
-  if (roundTransient) {
-    app.consoleIntervalMs = nextBackoff(app.consoleIntervalMs, kMaxBackoffMs);
-  } else {
-    app.consoleIntervalMs = kConsoleBaseMs;
-  }
-  app.nextConsoleAt = ms + app.consoleIntervalMs;
 }
 
 void pollConsole(uint32_t ms, time_t now) {

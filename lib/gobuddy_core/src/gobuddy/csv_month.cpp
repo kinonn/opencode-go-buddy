@@ -183,6 +183,9 @@ bool CsvMonthAggregator::addLine(const std::string& line) {
       return false;
     }
   }
+  if (index_[kColUser] >= 0 && static_cast<size_t>(index_[kColUser]) >= fields.size()) {
+    return false;
+  }
 
   const std::string day = trim(fields[static_cast<size_t>(index_[kColDay])]);
   if (!validDay(day)) {

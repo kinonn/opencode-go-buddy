@@ -161,7 +161,9 @@ The budget endpoints are the least stable part of the stack: one is internal and
 - Time syncs with NTP at boot/reconnect, and is resynchronized every 6 h. HTTPS is only attempted once UTC time is valid.
 - **Auth errors (401/403 or a non-personal Console key)** replace only the affected page with `GO KEY ERROR` / `CONSOLE KEY ERROR`, the HTTP code, and `HOLD 3S TO SET UP`. The other page stays usable. Auth retries happen every 300 s; saving keys through the portal reboots the device.
 - **Transient failures** (Wi-Fi loss, DNS/TLS/timeouts, 429/5xx, malformed or partial responses) keep the last good values on the affected page and draw a 3×3 stale marker at the bottom-right. With no data yet, a status message is shown instead (`WIFI LOST ...`, `SYNCING TIME...`, `NO GO DATA YET ...`, `CONSOLE DATA UNAVAILABLE`). Backoff doubles per source up to 30 minutes and resets on success. Partial CSV streams never overwrite the last good totals.
-- An encrypted TLS connection is always used (`WiFiClientSecure` with the GTS Root R4 PEM, redirects disabled). `setInsecure()` is never used.
+- An encrypted TLS connection is always used (`WiFiClientSecure` with the GTS Root R4 PEM, redirects never followed because the request is built directly against `opencode.ai`). `setInsecure()` is never used.
+- Each HTTPS request runs under **one 15-second budget** (5 s TCP connect timeout, 10 s TLS handshake timeout, then non-blocking reads against the same deadline for status, headers and body). A stalled connection or body aborts instead of hanging the main loop.
+- Non-2xx response bodies are never read; only the status code is used. JSON bodies are capped (16 KB for usage/identity, 32 KB for budgets) and streamed response bodies are bounded by the same deadline.
 
 ## Live API probe (run locally)
 
@@ -187,8 +189,8 @@ At least one of (4)/(5) should return your monthly budget (limit, spent, reset).
 
 Automated checks performed in this repo:
 
-- `pio test -e native` (through `tools\test-native.ps1`): 15 tests PASS — UTC parsing/labels, countdown/money/compact formats, exact page lines and 21-column edge cases, CSV aggregation, line splitting, JSON parsing for Go/identity/budgets, touch timing, setup form merge/escape.
-- `pio run -e esp32c3`: SUCCESS (arduino-esp32 2.0.17, 320 KB RAM / 4 MB flash target).
+- `pio test -e native` (through `tools\test-native.ps1`): 19 tests PASS — UTC parsing/labels, countdown/money/compact formats, exact page lines and 21-column edge cases, CSV aggregation (including reordered `user_id` short-row bounds), line splitting, JSON parsing for Go/identity/budgets with filters and large unrelated fields, HTTP status/header/chunk-line parsing, Console auth/backoff state, touch timing, setup form merge/escape.
+- `pio run -e esp32c3`: SUCCESS (arduino-esp32 2.0.17, 320 KB RAM / 4 MB flash target; ~12.7% RAM, ~76% of the 1.25 MB app partition).
 
 Pending user-side checks (not run in this environment):
 

@@ -1,7 +1,9 @@
 // test/test_core/test_core.cpp
 #include <unity.h>
+#include <gobuddy/console_state.h>
 #include <gobuddy/csv_month.h>
 #include <gobuddy/format.h>
+#include <gobuddy/http_wire.h>
 #include <gobuddy/json_parse.h>
 #include <gobuddy/line_accumulator.h>
 #include <gobuddy/setup_form.h>
@@ -359,6 +361,28 @@ void test_parse_member_budgets_json() {
   TEST_ASSERT_TRUE(parseMemberBudgetsJson("nope", "user_me", b) == ParseStatus::Invalid);
 }
 
+void test_json_parsers_with_large_unrelated_fields() {
+  std::string noise;
+  for (int i = 0; i < 300; ++i) {
+    if (i > 0) noise += ",";
+    noise += "{\"models\":[\"m1\",\"m2\"],\"note\":\"unrelated payload data that filters should drop\"}";
+  }
+  const std::string payload =
+      "[{\"user_id\":\"user_other\",\"limit_micro_cents\":\"1\",\"noise\":[" + noise + "]},"
+      "{\"user_id\":\"user_me\",\"limit_micro_cents\":\"5000000000\","
+      "\"spent_micro_cents\":\"0\",\"resets_at\":\"2027-01-01T00:00:00Z\",\"noise\":[" + noise + "]}]";
+  Budget b;
+  TEST_ASSERT_TRUE(parseMemberBudgetsJson(payload.c_str(), "user_me", b) == ParseStatus::Ok);
+  TEST_ASSERT_EQUAL_UINT64(5000000000ULL, b.limitMicroCents);
+  TEST_ASSERT_EQUAL_INT64(1798761600, b.resetsAt);
+
+  const std::string budgets =
+      "[{\"limitDollars\":50,\"spentDollars\":0,\"coverage\":\"all\","
+      "\"resetsAt\":\"2027-01-01T00:00:00Z\",\"noise\":[" + noise + "]}]";
+  TEST_ASSERT_TRUE(parseCurrentBudgetsJson(budgets.c_str(), b) == ParseStatus::Ok);
+  TEST_ASSERT_EQUAL_UINT64(5000000000ULL, b.limitMicroCents);
+}
+
 void test_touch_logic() {
   TouchLogic a;
   TEST_ASSERT_TRUE(a.update(false, 0) == TouchLogic::Event::None);
@@ -438,6 +462,99 @@ void test_setup_form_merge_and_escape() {
                            htmlEscape("a&b<c>\"d\"'e'").c_str());
 }
 
+void test_csv_reordered_user_id_short_row() {
+  CsvMonthAggregator agg;
+  TEST_ASSERT_TRUE(agg.begin("2026-12-01", "user_me"));
+  TEST_ASSERT_TRUE(agg.addLine("day,requests,input_tokens,output_tokens,cache_read_tokens,"
+                               "cache_write_5m_tokens,cache_write_1h_tokens,cost_micro_cents,user_id"));
+  // All required columns present, trailing optional user_id missing: malformed, not OOB.
+  TEST_ASSERT_FALSE(agg.addLine("2026-12-05,1,1,1,1,1,1,1000000"));
+  MonthStats s = agg.stats();
+  TEST_ASSERT_EQUAL_UINT64(0, s.requests);
+  TEST_ASSERT_EQUAL_UINT64(0, s.costMicroCents);
+  // A complete row in the same layout is still accepted.
+  TEST_ASSERT_TRUE(agg.addLine("2026-12-06,2,10,20,30,4,5,50000000,user_me"));
+  s = agg.stats();
+  TEST_ASSERT_EQUAL_UINT64(2, s.requests);
+  TEST_ASSERT_EQUAL_UINT64(69, s.tokens);
+  TEST_ASSERT_EQUAL_UINT64(50000000, s.costMicroCents);
+}
+
+void test_http_status_headers_and_chunks() {
+  int status = 0;
+  TEST_ASSERT_TRUE(parseHttpStatusLine("HTTP/1.1 200 OK", status));
+  TEST_ASSERT_EQUAL_INT(200, status);
+  TEST_ASSERT_TRUE(parseHttpStatusLine("HTTP/1.0 404", status));
+  TEST_ASSERT_EQUAL_INT(404, status);
+  TEST_ASSERT_FALSE(parseHttpStatusLine("HTTP/1.1 99 X", status));
+  TEST_ASSERT_FALSE(parseHttpStatusLine("HTTP/2 200 OK", status));
+  TEST_ASSERT_FALSE(parseHttpStatusLine("", status));
+
+  HttpResponseMeta meta;
+  TEST_ASSERT_TRUE(applyHttpHeaderLine("Content-Length: 123", meta));
+  TEST_ASSERT_TRUE(meta.hasContentLength);
+  TEST_ASSERT_EQUAL_UINT64(123, meta.contentLength);
+  TEST_ASSERT_TRUE(applyHttpHeaderLine("Content-Length: 123", meta));
+  TEST_ASSERT_FALSE(applyHttpHeaderLine("Content-Length: 124", meta));
+  TEST_ASSERT_TRUE(applyHttpHeaderLine("Transfer-Encoding: gzip, Chunked", meta));
+  TEST_ASSERT_TRUE(meta.chunked);
+  TEST_ASSERT_TRUE(meta.hasContentLength);
+  TEST_ASSERT_FALSE(applyHttpHeaderLine("BadHeader", meta));
+  TEST_ASSERT_FALSE(applyHttpHeaderLine("Content-Length: -1", meta));
+
+  HttpResponseMeta ignored;
+  TEST_ASSERT_TRUE(applyHttpHeaderLine("X-Test: whatever", ignored));
+  TEST_ASSERT_FALSE(ignored.hasContentLength);
+  TEST_ASSERT_FALSE(ignored.chunked);
+
+  uint64_t size = 0;
+  TEST_ASSERT_TRUE(parseChunkSizeLine("1a", size));
+  TEST_ASSERT_EQUAL_UINT64(26, size);
+  TEST_ASSERT_TRUE(parseChunkSizeLine("A;foo=bar", size));
+  TEST_ASSERT_EQUAL_UINT64(10, size);
+  TEST_ASSERT_TRUE(parseChunkSizeLine("0", size));
+  TEST_ASSERT_EQUAL_UINT64(0, size);
+  TEST_ASSERT_TRUE(parseChunkSizeLine("0000000000000001", size));
+  TEST_ASSERT_EQUAL_UINT64(1, size);
+  TEST_ASSERT_FALSE(parseChunkSizeLine("", size));
+  TEST_ASSERT_FALSE(parseChunkSizeLine("xyz", size));
+  TEST_ASSERT_FALSE(parseChunkSizeLine("-1", size));
+  TEST_ASSERT_FALSE(parseChunkSizeLine("10000000000000000", size));
+}
+
+void test_console_round_state() {
+  const uint32_t base = 300000, retry = 300000, cap = 1800000;
+  ConsoleRoundState s = nextConsoleRoundState(ConsoleRoundState(false, 0, base),
+                                              ConsoleRoundKind::Auth, 401, base, retry, cap);
+  TEST_ASSERT_TRUE(s.auth);
+  TEST_ASSERT_EQUAL_INT(401, s.authCode);
+  TEST_ASSERT_EQUAL_UINT32(retry, s.intervalMs);
+
+  // A transient retry must not clear an existing auth failure.
+  s = nextConsoleRoundState(s, ConsoleRoundKind::Transient, 0, base, retry, cap);
+  TEST_ASSERT_TRUE(s.auth);
+  TEST_ASSERT_EQUAL_INT(401, s.authCode);
+  TEST_ASSERT_EQUAL_UINT32(retry, s.intervalMs);
+
+  s = nextConsoleRoundState(s, ConsoleRoundKind::Auth, 403, base, retry, cap);
+  TEST_ASSERT_TRUE(s.auth);
+  TEST_ASSERT_EQUAL_INT(403, s.authCode);
+
+  s = nextConsoleRoundState(s, ConsoleRoundKind::Clean, 0, base, retry, cap);
+  TEST_ASSERT_FALSE(s.auth);
+  TEST_ASSERT_EQUAL_INT(0, s.authCode);
+  TEST_ASSERT_EQUAL_UINT32(base, s.intervalMs);
+
+  ConsoleRoundState t = nextConsoleRoundState(ConsoleRoundState(false, 0, base),
+                                              ConsoleRoundKind::Transient, 0, base, retry, cap);
+  TEST_ASSERT_FALSE(t.auth);
+  TEST_ASSERT_EQUAL_UINT32(600000, t.intervalMs);
+  t = nextConsoleRoundState(ConsoleRoundState(false, 0, 600000), ConsoleRoundKind::Transient, 0, base, retry, cap);
+  TEST_ASSERT_EQUAL_UINT32(1200000, t.intervalMs);
+  t = nextConsoleRoundState(ConsoleRoundState(false, 0, 1200000), ConsoleRoundKind::Transient, 0, base, retry, cap);
+  TEST_ASSERT_EQUAL_UINT32(1800000, t.intervalMs);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_iso8601_utc);
@@ -453,7 +570,11 @@ int main(int, char**) {
   RUN_TEST(test_parse_identity_json);
   RUN_TEST(test_parse_current_budgets_json);
   RUN_TEST(test_parse_member_budgets_json);
+  RUN_TEST(test_json_parsers_with_large_unrelated_fields);
   RUN_TEST(test_touch_logic);
   RUN_TEST(test_setup_form_merge_and_escape);
+  RUN_TEST(test_csv_reordered_user_id_short_row);
+  RUN_TEST(test_http_status_headers_and_chunks);
+  RUN_TEST(test_console_round_state);
   return UNITY_END();
 }

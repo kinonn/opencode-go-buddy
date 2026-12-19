@@ -114,7 +114,14 @@ bool parseGoUsageJson(const char* json, GoUsage& out) {
     return false;
   }
   JsonDocument doc;
-  if (deserializeJson(doc, json)) {
+  JsonDocument filter;
+  const char* meters[3] = {"rolling", "weekly", "monthly"};
+  for (int i = 0; i < 3; ++i) {
+    filter["usage"][meters[i]]["status"] = true;
+    filter["usage"][meters[i]]["percent"] = true;
+    filter["usage"][meters[i]]["resetsAt"] = true;
+  }
+  if (deserializeJson(doc, json, DeserializationOption::Filter(filter))) {
     return false;
   }
   JsonObjectConst usage = doc["usage"].as<JsonObjectConst>();
@@ -137,7 +144,11 @@ bool parseIdentityJson(const char* json, IdentityInfo& out) {
     return false;
   }
   JsonDocument doc;
-  if (deserializeJson(doc, json)) {
+  JsonDocument filter;
+  filter["workspace"]["id"] = true;
+  filter["credential"]["kind"] = true;
+  filter["credential"]["user"]["id"] = true;
+  if (deserializeJson(doc, json, DeserializationOption::Filter(filter))) {
     return false;
   }
   JsonObjectConst root = doc.as<JsonObjectConst>();
@@ -167,7 +178,12 @@ ParseStatus parseCurrentBudgetsJson(const char* json, Budget& out) {
     return ParseStatus::Invalid;
   }
   JsonDocument doc;
-  if (deserializeJson(doc, json) || !doc.is<JsonArrayConst>()) {
+  JsonDocument filter;
+  filter[0]["limitDollars"] = true;
+  filter[0]["spentDollars"] = true;
+  filter[0]["resetsAt"] = true;
+  filter[0]["coverage"] = true;
+  if (deserializeJson(doc, json, DeserializationOption::Filter(filter)) || !doc.is<JsonArrayConst>()) {
     return ParseStatus::Invalid;
   }
   JsonArrayConst items = doc.as<JsonArrayConst>();
@@ -226,7 +242,12 @@ ParseStatus parseMemberBudgetsJson(const char* json, const std::string& userId, 
     return ParseStatus::Invalid;
   }
   JsonDocument doc;
-  if (deserializeJson(doc, json) || !doc.is<JsonArrayConst>()) {
+  JsonDocument filter;
+  filter[0]["user_id"] = true;
+  filter[0]["limit_micro_cents"] = true;
+  filter[0]["spent_micro_cents"] = true;
+  filter[0]["resets_at"] = true;
+  if (deserializeJson(doc, json, DeserializationOption::Filter(filter)) || !doc.is<JsonArrayConst>()) {
     return ParseStatus::Invalid;
   }
   for (JsonVariantConst itemVar : doc.as<JsonArrayConst>()) {
