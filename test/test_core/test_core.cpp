@@ -2,6 +2,7 @@
 #include <unity.h>
 #include <gobuddy/csv_month.h>
 #include <gobuddy/format.h>
+#include <gobuddy/line_accumulator.h>
 #include <gobuddy/time_util.h>
 #include <string>
 #include <vector>
@@ -191,6 +192,64 @@ void test_csv_month_empty_and_bad_header() {
   TEST_ASSERT_FALSE(bad.addLine("2026-12-01,user_me,1,1,1,1,1,1"));
 }
 
+struct LineCollector {
+  std::vector<std::string> lines;
+};
+
+static void collectLine(void* ctx, const char* line, size_t len) {
+  static_cast<LineCollector*>(ctx)->lines.push_back(std::string(line, len));
+}
+
+void test_line_accumulator() {
+  LineCollector c;
+  LineAccumulator a(16);
+  TEST_ASSERT_TRUE(a.feed("a,b\r\nc\r\n", 8, collectLine, &c));
+  TEST_ASSERT_EQUAL_UINT(2, c.lines.size());
+  TEST_ASSERT_EQUAL_STRING("a,b", c.lines[0].c_str());
+  TEST_ASSERT_EQUAL_STRING("c", c.lines[1].c_str());
+  TEST_ASSERT_TRUE(a.finish(collectLine, &c));
+  TEST_ASSERT_EQUAL_UINT(2, c.lines.size());
+
+  LineCollector d;
+  LineAccumulator b(512);
+  TEST_ASSERT_TRUE(b.feed("head", 4, collectLine, &d));
+  TEST_ASSERT_TRUE(b.feed("er\ntail", 7, collectLine, &d));
+  TEST_ASSERT_EQUAL_UINT(1, d.lines.size());
+  TEST_ASSERT_EQUAL_STRING("header", d.lines[0].c_str());
+  TEST_ASSERT_TRUE(b.finish(collectLine, &d));
+  TEST_ASSERT_EQUAL_UINT(2, d.lines.size());
+  TEST_ASSERT_EQUAL_STRING("tail", d.lines[1].c_str());
+
+  LineCollector e;
+  LineAccumulator exact(4);
+  TEST_ASSERT_TRUE(exact.feed("abcd\n", 5, collectLine, &e));
+  TEST_ASSERT_EQUAL_UINT(1, e.lines.size());
+  TEST_ASSERT_EQUAL_STRING("abcd", e.lines[0].c_str());
+
+  LineCollector f;
+  LineAccumulator crlf(4);
+  TEST_ASSERT_TRUE(crlf.feed("abcd\r\n", 6, collectLine, &f));
+  TEST_ASSERT_EQUAL_UINT(1, f.lines.size());
+  TEST_ASSERT_EQUAL_STRING("abcd", f.lines[0].c_str());
+
+  LineCollector g;
+  LineAccumulator splitCr(16);
+  TEST_ASSERT_TRUE(splitCr.feed("a\r", 2, collectLine, &g));
+  TEST_ASSERT_TRUE(splitCr.feed("\nb", 2, collectLine, &g));
+  TEST_ASSERT_EQUAL_UINT(1, g.lines.size());
+  TEST_ASSERT_EQUAL_STRING("a", g.lines[0].c_str());
+  TEST_ASSERT_TRUE(splitCr.finish(collectLine, &g));
+  TEST_ASSERT_EQUAL_UINT(2, g.lines.size());
+  TEST_ASSERT_EQUAL_STRING("b", g.lines[1].c_str());
+
+  LineCollector h;
+  LineAccumulator tooLong(4);
+  TEST_ASSERT_FALSE(tooLong.feed("abcde\n", 6, collectLine, &h));
+  TEST_ASSERT_TRUE(tooLong.failed());
+  TEST_ASSERT_FALSE(tooLong.finish(collectLine, &h));
+  TEST_ASSERT_EQUAL_UINT(0, h.lines.size());
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_iso8601_utc);
@@ -201,5 +260,6 @@ int main(int, char**) {
   RUN_TEST(test_lines_fit_edges);
   RUN_TEST(test_csv_month_aggregates);
   RUN_TEST(test_csv_month_empty_and_bad_header);
+  RUN_TEST(test_line_accumulator);
   return UNITY_END();
 }
