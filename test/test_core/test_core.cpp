@@ -2,6 +2,7 @@
 #include <unity.h>
 #include <gobuddy/csv_month.h>
 #include <gobuddy/format.h>
+#include <gobuddy/json_parse.h>
 #include <gobuddy/line_accumulator.h>
 #include <gobuddy/time_util.h>
 #include <string>
@@ -250,6 +251,112 @@ void test_line_accumulator() {
   TEST_ASSERT_EQUAL_UINT(0, h.lines.size());
 }
 
+void test_parse_go_usage_json() {
+  const char* ok =
+      "{\"usage\":{"
+      "\"rolling\":{\"status\":\"ok\",\"percent\":0,\"resetsAt\":\"2026-12-19T12:00:00.000Z\"},"
+      "\"weekly\":{\"status\":\"rate-limited\",\"percent\":37,\"resetsAt\":\"2026-12-21T00:00:00Z\"},"
+      "\"monthly\":{\"status\":\"weird\",\"percent\":150,\"resetsAt\":\"2027-01-09T00:00:00Z\"}}}";
+  GoUsage u;
+  TEST_ASSERT_TRUE(parseGoUsageJson(ok, u));
+  TEST_ASSERT_EQUAL_INT(0, u.rolling.percent);
+  TEST_ASSERT_FALSE(u.rolling.limited);
+  TEST_ASSERT_EQUAL_INT64(1797681600, u.rolling.resetsAt);
+  TEST_ASSERT_TRUE(u.weekly.limited);
+  TEST_ASSERT_EQUAL_INT(100, u.weekly.percent);
+  TEST_ASSERT_FALSE(u.monthly.limited);
+  TEST_ASSERT_EQUAL_INT(100, u.monthly.percent);
+  TEST_ASSERT_EQUAL_INT64(1799452800, u.monthly.resetsAt);
+
+  const GoUsage before = u;
+  const char* missing = "{\"usage\":{\"rolling\":{\"status\":\"ok\",\"percent\":5,\"resetsAt\":\"2026-12-19T12:00:00Z\"}}}";
+  TEST_ASSERT_FALSE(parseGoUsageJson(missing, u));
+  TEST_ASSERT_EQUAL_INT(before.monthly.percent, u.monthly.percent);
+  TEST_ASSERT_FALSE(parseGoUsageJson("not json", u));
+  TEST_ASSERT_FALSE(parseGoUsageJson("{\"usage\":[]}", u));
+}
+
+void test_parse_identity_json() {
+  IdentityInfo info;
+  const char* personal =
+      "{\"workspace\":{\"id\":\"wrk_1\",\"name\":\"Home\"},"
+      "\"credential\":{\"kind\":\"personal_key\",\"user\":{\"id\":\"user_me\",\"email\":\"a@b.c\"}}}";
+  TEST_ASSERT_TRUE(parseIdentityJson(personal, info));
+  TEST_ASSERT_TRUE(info.personalKey);
+  TEST_ASSERT_EQUAL_STRING("user_me", info.userId.c_str());
+  TEST_ASSERT_EQUAL_STRING("wrk_1", info.workspaceId.c_str());
+
+  const char* service =
+      "{\"workspace\":{\"id\":\"wrk_1\"},"
+      "\"credential\":{\"kind\":\"service_key\",\"service_account\":{\"id\":\"svcacct_1\"}}}";
+  TEST_ASSERT_TRUE(parseIdentityJson(service, info));
+  TEST_ASSERT_FALSE(info.personalKey);
+
+  TEST_ASSERT_FALSE(parseIdentityJson("{\"workspace\":{\"id\":\"wrk_1\"}}", info));
+  TEST_ASSERT_FALSE(parseIdentityJson("oops", info));
+  TEST_ASSERT_FALSE(parseIdentityJson(
+      "{\"workspace\":{\"id\":\"wrk_1\"},\"credential\":{\"kind\":\"personal_key\"}}", info));
+}
+
+void test_parse_current_budgets_json() {
+  Budget b;
+  const char* one =
+      "[{\"ruleID\":\"rule_1\",\"limitDollars\":50,\"spentDollars\":12.34,"
+      "\"coverage\":\"all\",\"per\":\"set\",\"resetsAt\":\"2027-01-01T00:00:00.000Z\"}]";
+  TEST_ASSERT_TRUE(parseCurrentBudgetsJson(one, b) == ParseStatus::Ok);
+  TEST_ASSERT_TRUE(b.available);
+  TEST_ASSERT_EQUAL_UINT64(5000000000ULL, b.limitMicroCents);
+  TEST_ASSERT_EQUAL_UINT64(1234000000ULL, b.spentMicroCents);
+  TEST_ASSERT_EQUAL_INT64(1798761600, b.resetsAt);
+  TEST_ASSERT_EQUAL_UINT64(3766000000ULL, b.leftMicroCents());
+
+  const char* several =
+      "[{\"limitDollars\":100,\"spentDollars\":10,\"coverage\":\"all\",\"resetsAt\":\"2027-01-01T00:00:00Z\"},"
+      "{\"limitDollars\":5,\"spentDollars\":4,\"coverage\":\"models\",\"resetsAt\":\"2027-01-01T00:00:00Z\"},"
+      "{\"limitDollars\":50,\"spentDollars\":49.5,\"coverage\":\"all\",\"resetsAt\":\"2027-01-01T00:00:00Z\"}]";
+  TEST_ASSERT_TRUE(parseCurrentBudgetsJson(several, b) == ParseStatus::Ok);
+  TEST_ASSERT_EQUAL_UINT64(5000000000ULL, b.limitMicroCents);
+  TEST_ASSERT_EQUAL_UINT64(4950000000ULL, b.spentMicroCents);
+
+  const char* noAll =
+      "[{\"limitDollars\":20,\"spentDollars\":5,\"coverage\":\"models\",\"resetsAt\":\"2027-01-01T00:00:00Z\"}]";
+  TEST_ASSERT_TRUE(parseCurrentBudgetsJson(noAll, b) == ParseStatus::Ok);
+  TEST_ASSERT_EQUAL_UINT64(1500000000ULL, b.leftMicroCents());
+
+  TEST_ASSERT_TRUE(parseCurrentBudgetsJson("[]", b) == ParseStatus::Unavailable);
+  TEST_ASSERT_TRUE(parseCurrentBudgetsJson("{}", b) == ParseStatus::Invalid);
+  TEST_ASSERT_TRUE(parseCurrentBudgetsJson("[{\"limitDollars\":-1,\"spentDollars\":0,"
+                                           "\"resetsAt\":\"2027-01-01T00:00:00Z\"}]", b) ==
+                   ParseStatus::Invalid);
+  TEST_ASSERT_TRUE(parseCurrentBudgetsJson("[{\"limitDollars\":50,\"spentDollars\":0,"
+                                           "\"resetsAt\":\"nope\"}]", b) == ParseStatus::Invalid);
+}
+
+void test_parse_member_budgets_json() {
+  Budget b;
+  const char* ok =
+      "[{\"user_id\":\"user_other\",\"limit_micro_cents\":\"1000000000\","
+      "\"spent_micro_cents\":\"5\",\"resets_at\":\"2027-01-01T00:00:00Z\"},"
+      "{\"user_id\":\"user_me\",\"limit_micro_cents\":\"5000000000\","
+      "\"spent_micro_cents\":\"0\",\"exceeded\":false,\"resets_at\":\"2027-01-01T00:00:00.000Z\"}]";
+  TEST_ASSERT_TRUE(parseMemberBudgetsJson(ok, "user_me", b) == ParseStatus::Ok);
+  TEST_ASSERT_EQUAL_UINT64(5000000000ULL, b.limitMicroCents);
+  TEST_ASSERT_EQUAL_UINT64(0, b.spentMicroCents);
+  TEST_ASSERT_EQUAL_INT64(1798761600, b.resetsAt);
+
+  const char* noLimit =
+      "[{\"user_id\":\"user_me\",\"limit_micro_cents\":null,"
+      "\"spent_micro_cents\":\"0\",\"resets_at\":\"2027-01-01T00:00:00Z\"}]";
+  TEST_ASSERT_TRUE(parseMemberBudgetsJson(noLimit, "user_me", b) == ParseStatus::Unavailable);
+  TEST_ASSERT_TRUE(parseMemberBudgetsJson(ok, "user_missing", b) == ParseStatus::Unavailable);
+
+  const char* bad =
+      "[{\"user_id\":\"user_me\",\"limit_micro_cents\":\"5x\","
+      "\"spent_micro_cents\":\"0\",\"resets_at\":\"2027-01-01T00:00:00Z\"}]";
+  TEST_ASSERT_TRUE(parseMemberBudgetsJson(bad, "user_me", b) == ParseStatus::Invalid);
+  TEST_ASSERT_TRUE(parseMemberBudgetsJson("nope", "user_me", b) == ParseStatus::Invalid);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_iso8601_utc);
@@ -261,5 +368,9 @@ int main(int, char**) {
   RUN_TEST(test_csv_month_aggregates);
   RUN_TEST(test_csv_month_empty_and_bad_header);
   RUN_TEST(test_line_accumulator);
+  RUN_TEST(test_parse_go_usage_json);
+  RUN_TEST(test_parse_identity_json);
+  RUN_TEST(test_parse_current_budgets_json);
+  RUN_TEST(test_parse_member_budgets_json);
   return UNITY_END();
 }
