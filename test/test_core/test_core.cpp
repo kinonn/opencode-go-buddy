@@ -1,5 +1,6 @@
 // test/test_core/test_core.cpp
 #include <unity.h>
+#include <gobuddy/csv_month.h>
 #include <gobuddy/format.h>
 #include <gobuddy/time_util.h>
 #include <string>
@@ -146,6 +147,50 @@ void test_lines_fit_edges() {
   assertLine("TOKENS 1M", stats[1]);
 }
 
+void test_csv_month_aggregates() {
+  CsvMonthAggregator agg;
+  TEST_ASSERT_FALSE(agg.headerOk());
+  const std::string header =
+      "day,user_name,user_id,provider,model,requests,cost_micro_cents,"
+      "output_tokens,input_tokens,cache_write_1h_tokens,cache_read_tokens,cache_write_5m_tokens";
+  TEST_ASSERT_TRUE(agg.begin("2026-12-01", "user_me"));
+  TEST_ASSERT_FALSE(agg.headerOk());
+  TEST_ASSERT_TRUE(agg.addLine(header));
+  TEST_ASSERT_TRUE(agg.headerOk());
+
+  TEST_ASSERT_TRUE(agg.addLine("2026-12-19,\"Test User\",user_me,opencode-go,glm,10,1234000000,20,100,5,30,4"));
+  TEST_ASSERT_TRUE(agg.addLine("2026-12-01,x,user_me,opencode-go,glm,1,1000000,1,1,1,1,1"));
+  TEST_ASSERT_TRUE(agg.addLine("2026-11-30,x,user_me,opencode-go,glm,99,999999999,50,50,50,50,50"));
+  TEST_ASSERT_TRUE(agg.addLine("2026-12-18,x,user_other,opencode,zen,5,1000000,7,8,9,10,11"));
+  TEST_ASSERT_FALSE(agg.addLine("2026-12-02,x,user_me,opencode-go,glm,bad,1,1,1,1,1,1"));
+  TEST_ASSERT_TRUE(agg.addLine(""));
+  TEST_ASSERT_TRUE(agg.addLine("2026-12-20,x,user_me,opencode-go,glm,0,0,0,0,0,0,0"));
+
+  const MonthStats s = agg.stats();
+  TEST_ASSERT_EQUAL_UINT64(11, s.requests);
+  TEST_ASSERT_EQUAL_UINT64(164, s.tokens);
+  TEST_ASSERT_EQUAL_UINT64(7000000, s.costMicroCents);
+}
+
+void test_csv_month_empty_and_bad_header() {
+  CsvMonthAggregator empty;
+  TEST_ASSERT_TRUE(empty.begin("2026-12-01", "user_me"));
+  TEST_ASSERT_TRUE(empty.addLine("day,user_id,requests,input_tokens,output_tokens,cache_read_tokens,"
+                                 "cache_write_5m_tokens,cache_write_1h_tokens,cost_micro_cents"));
+  TEST_ASSERT_TRUE(empty.headerOk());
+  const MonthStats z = empty.stats();
+  TEST_ASSERT_EQUAL_UINT64(0, z.requests);
+  TEST_ASSERT_EQUAL_UINT64(0, z.tokens);
+  TEST_ASSERT_EQUAL_UINT64(0, z.costMicroCents);
+
+  CsvMonthAggregator bad;
+  TEST_ASSERT_TRUE(bad.begin("2026-12-01", "user_me"));
+  TEST_ASSERT_FALSE(bad.addLine("day,user_id,requests,input_tokens,output_tokens,cache_read_tokens,"
+                                "cache_write_1h_tokens,cost_micro_cents"));
+  TEST_ASSERT_FALSE(bad.headerOk());
+  TEST_ASSERT_FALSE(bad.addLine("2026-12-01,user_me,1,1,1,1,1,1"));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_iso8601_utc);
@@ -154,5 +199,7 @@ int main(int, char**) {
   RUN_TEST(test_go_lines);
   RUN_TEST(test_budget_lines);
   RUN_TEST(test_lines_fit_edges);
+  RUN_TEST(test_csv_month_aggregates);
+  RUN_TEST(test_csv_month_empty_and_bad_header);
   return UNITY_END();
 }
