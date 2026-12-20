@@ -244,7 +244,17 @@ std::vector<std::string> billingLines(const BillingPeriod& period, const UsageSt
   return lines;
 }
 
-std::vector<std::string> apiKeyShareLines(const std::vector<ApiKeyUsage>& keys) {
+size_t apiKeyPageCount(const std::vector<ApiKeyUsage>& keys) {
+  size_t positive = 0;
+  for (size_t i = 0; i < keys.size(); ++i) {
+    if (keys[i].costMicroCents > 0) {
+      ++positive;
+    }
+  }
+  return positive == 0 ? 1 : (positive + 4) / 5;
+}
+
+std::vector<std::string> apiKeyShareLines(const std::vector<ApiKeyUsage>& keys, size_t page) {
   std::vector<ApiKeyUsage> positive;
   positive.reserve(keys.size());
   uint64_t total = 0;
@@ -284,19 +294,17 @@ std::vector<std::string> apiKeyShareLines(const std::vector<ApiKeyUsage>& keys) 
                      padLeft(moneyForWidth(cost, 6), 6));
   };
 
-  const size_t kMaxRows = 5;
-  const size_t shownCount = positive.size() <= kMaxRows ? positive.size() : kMaxRows - 1;
-  std::vector<std::string> lines;
-  lines.reserve(kMaxRows);
-  for (size_t i = 0; i < shownCount; ++i) {
-    lines.push_back(makeRow(positive[i].name, positive[i].costMicroCents));
+  const size_t kPageRows = 5;
+  const size_t pageCount = (positive.size() + kPageRows - 1) / kPageRows;
+  if (page >= pageCount) {
+    page = pageCount - 1;
   }
-  if (positive.size() > kMaxRows) {
-    uint64_t otherCost = 0;
-    for (size_t i = shownCount; i < positive.size(); ++i) {
-      otherCost += positive[i].costMicroCents;
-    }
-    lines.push_back(makeRow("OTHER", otherCost));
+  const size_t begin = page * kPageRows;
+  const size_t end = std::min(begin + kPageRows, positive.size());
+  std::vector<std::string> lines;
+  lines.reserve(end - begin);
+  for (size_t i = begin; i < end; ++i) {
+    lines.push_back(makeRow(positive[i].name, positive[i].costMicroCents));
   }
   return lines;
 }

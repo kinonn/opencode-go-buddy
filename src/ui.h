@@ -28,6 +28,7 @@ struct BillingView {
 struct KeysView {
   PageViewKind kind = PageViewKind::Message;
   std::vector<gobuddy::ApiKeyUsage> keys;
+  size_t page = 0;
   bool stale = false;
   int authCode = 0;
   const char* message = "";

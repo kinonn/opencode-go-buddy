@@ -51,6 +51,7 @@ struct AppState {
   bool haveStats = false;
   bool statsTransient = false;
   std::vector<gobuddy::ApiKeyUsage> apiKeys;
+  size_t keyPage = 0;
   bool haveKeys = false;
   bool keysTransient = false;
   bool consoleAuth = false;
@@ -130,6 +131,7 @@ KeysView makeKeysView() {
   }
   view.kind = PageViewKind::Data;
   view.keys = app.apiKeys;
+  view.page = app.keyPage;
   view.stale = app.keysTransient;
   return view;
 }
@@ -292,6 +294,10 @@ void pollConsole(uint32_t ms, time_t now) {
       app.apiKeys.swap(freshKeys);
       app.haveKeys = true;
       app.keysTransient = false;
+      const size_t pages = gobuddy::apiKeyPageCount(app.apiKeys);
+      if (app.keyPage >= pages) {
+        app.keyPage = pages - 1;
+      }
       Serial.printf("[console] keys ok (%u keys)\n",
                     static_cast<unsigned>(app.apiKeys.size()));
     } else if (keysResult.status == ApiStatus::Auth) {
@@ -375,8 +381,15 @@ void loop() {
       app.page = Page::Billing;
     } else if (app.page == Page::Billing) {
       app.page = Page::ApiKeys;
+      app.keyPage = 0;
     } else {
-      app.page = Page::Go;
+      const size_t pages = gobuddy::apiKeyPageCount(app.apiKeys);
+      if (app.keyPage + 1 < pages) {
+        ++app.keyPage;
+      } else {
+        app.keyPage = 0;
+        app.page = Page::Go;
+      }
     }
     app.dirty = true;
   }

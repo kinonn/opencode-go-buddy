@@ -164,7 +164,8 @@ void test_api_key_share_lines() {
   keys.push_back(ApiKeyUsage("Tablet", 150000000));
   keys.push_back(ApiKeyUsage("Dev Laptop", 500000000));
   keys.push_back(ApiKeyUsage("Idle", 0));
-  const std::vector<std::string> lines = apiKeyShareLines(keys);
+  TEST_ASSERT_EQUAL_UINT(1, apiKeyPageCount(keys));
+  const std::vector<std::string> lines = apiKeyShareLines(keys, 0);
   TEST_ASSERT_EQUAL_UINT(4, lines.size());
   assertLine("Dev Laptop 50%  $5.00", lines[0]);
   assertLine("QA Runner  30%  $3.00", lines[1]);
@@ -179,32 +180,42 @@ void test_api_key_share_lines() {
   many.push_back(ApiKeyUsage("E", 500000000ULL));
   many.push_back(ApiKeyUsage("F", 400000000ULL));
   many.push_back(ApiKeyUsage("G", 300000000ULL));
-  const std::vector<std::string> top = apiKeyShareLines(many);
-  TEST_ASSERT_EQUAL_UINT(5, top.size());
-  assertLine("A          44% $40.00", top[0]);
-  assertLine("B          22% $20.00", top[1]);
-  assertLine("C          11% $10.00", top[2]);
-  assertLine("D           9%  $8.00", top[3]);
-  assertLine("OTHER      13% $12.00", top[4]);
+  TEST_ASSERT_EQUAL_UINT(2, apiKeyPageCount(many));
+  const std::vector<std::string> first = apiKeyShareLines(many, 0);
+  TEST_ASSERT_EQUAL_UINT(5, first.size());
+  assertLine("A          44% $40.00", first[0]);
+  assertLine("B          22% $20.00", first[1]);
+  assertLine("C          11% $10.00", first[2]);
+  assertLine("D           9%  $8.00", first[3]);
+  assertLine("E           6%  $5.00", first[4]);
+  const std::vector<std::string> second = apiKeyShareLines(many, 1);
+  TEST_ASSERT_EQUAL_UINT(2, second.size());
+  assertLine("F           4%  $4.00", second[0]);
+  assertLine("G           3%  $3.00", second[1]);
+  const std::vector<std::string> clamped = apiKeyShareLines(many, 99);
+  TEST_ASSERT_EQUAL_UINT(2, clamped.size());
+  assertLine("F           4%  $4.00", clamped[0]);
 
   std::vector<ApiKeyUsage> huge;
   huge.push_back(ApiKeyUsage("Very long api key name", 1234567800000000ULL));
-  const std::vector<std::string> big = apiKeyShareLines(huge);
+  const std::vector<std::string> big = apiKeyShareLines(huge, 0);
   TEST_ASSERT_EQUAL_UINT(1, big.size());
   assertLine("Very long 100% $12.3M", big[0]);
 
   std::vector<ApiKeyUsage> ninetyNine;
   ninetyNine.push_back(ApiKeyUsage("Big", 9999000000ULL));
-  const std::vector<std::string> maxCost = apiKeyShareLines(ninetyNine);
+  const std::vector<std::string> maxCost = apiKeyShareLines(ninetyNine, 0);
   TEST_ASSERT_EQUAL_UINT(1, maxCost.size());
   assertLine("Big       100% $99.99", maxCost[0]);
 
   std::vector<ApiKeyUsage> none;
-  const std::vector<std::string> empty = apiKeyShareLines(none);
+  TEST_ASSERT_EQUAL_UINT(1, apiKeyPageCount(none));
+  const std::vector<std::string> empty = apiKeyShareLines(none, 0);
   TEST_ASSERT_EQUAL_UINT(1, empty.size());
   assertLine("NO API KEY USAGE", empty[0]);
   none.push_back(ApiKeyUsage("Idle", 0));
-  const std::vector<std::string> zero = apiKeyShareLines(none);
+  TEST_ASSERT_EQUAL_UINT(1, apiKeyPageCount(none));
+  const std::vector<std::string> zero = apiKeyShareLines(none, 0);
   TEST_ASSERT_EQUAL_UINT(1, zero.size());
   assertLine("NO API KEY USAGE", zero[0]);
 }

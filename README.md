@@ -4,8 +4,8 @@ A standalone ESP32-C3 desk display for a single OpenCode Go subscriber.
 
 - **Page 1** shows the Go 5-hour, weekly and monthly allowance meters with percent used, reset countdowns and bars.
 - **Page 2** shows current Go billing-period usage: UTC period dates plus **Cost**, exact **Requests**, and **Tokens**.
-- **Page 3** shows the share of current-period usage by API key.
-- A quick tap on the TTP223 touch sensor cycles Page 1 → 2 → 3 → 1.
+- **Page 3 (API key %)** shows the share of current-period usage by API key, five keys per page.
+- A quick tap on the TTP223 touch sensor cycles Page 1 → 2 → API key % → 1. On the API key % screen, taps advance through further key pages before returning to Page 1.
 - No companion app: the ESP32 talks to OpenCode over HTTPS.
 
 | Page 1 (default) | Page 2 | Page 3 |
@@ -150,7 +150,7 @@ Toolchain versions used: PlatformIO Core 6.2.0, `espressif32` 6.11.0 (arduino-es
 
 3. Join the **GoBuddy-Setup** Wi-Fi network from a phone or PC (password `gobuddy-setup`). The captive portal normally opens automatically; otherwise browse to `http://192.168.4.1`.
 4. Enter the 2.4 GHz Wi-Fi SSID and password, the Go API key and the Console personal API key (see [Keys you need](#keys-you-need)). Save; the device reboots and joins Wi-Fi.
-5. Page 1 appears by default. Quick-tap the touch pad to cycle through pages 2 and 3 and back to page 1.
+5. Page 1 appears by default. Quick-tap the touch pad to cycle through pages 2 and 3 and back to page 1; when the API key % screen has more than one page of keys, taps advance to its next key page first.
 
 Re-opening setup later: **hold the touch pad for 10 seconds** while the device is running. It disconnects, shows the setup screen and starts the `GoBuddy-Setup` AP again. Blank secret fields keep the previously saved values, so this is also how you rotate keys. The portal times out after 3 minutes and reboots. While the GoBuddy Setup screen is open, release the pad and hold it again for 10 seconds to reboot immediately without waiting for the timeout.
 
@@ -160,7 +160,7 @@ On the AP, keys and the Wi-Fi password are never rendered back into the HTML for
 
 | Gesture | Action |
 |---|---|
-| Press < 1 s, release | Next page on release (1 → 2 → 3 → 1) |
+| Press < 1 s, release | Next page on release (1 → 2 → API key % pages → 1) |
 | Press 1 s to < 10 s | Ignored |
 | Hold 10 s | Open setup portal immediately; releasing does not flip the page |
 | On setup screen: fresh 10 s hold | Reboot immediately (release first if the setup-opening hold is still pressed) |
@@ -191,11 +191,13 @@ Data source: `GET https://opencode.ai/inference/go/v1/usage` with the Go key.
 - Values adapt to the remaining width: money shows `<$0.01` for positive sub-cent amounts and cost falls back from cents to whole dollars to compact.
 - The summary query sets `range=30d`, `from=<UTC date of the period start>`, `to=min(today UTC, reset date − 1 day)`, and `includeLegacyKeys=true`, matching Console's **This period** semantics: whole UTC days, never crossing the reset day, and including legacy-key usage that the public CSV export omits.
 
-### Page 3 — API key usage share
+### Page 3 — API key % usage share
 
-- Up to five rows sorted by Cost descending, matching Console's `/usage/team?range=period&view=keys` table. Each row is `name share% cost` in 21 columns.
+- Five rows per page, sorted by Cost descending across all keys, matching Console's `/usage/team?range=period&view=keys` table. Each row is `name share% cost` in 21 columns.
 - Key names use up to 10 characters; share is the key's cost divided by the sum of all keys' cost for the period, rounded to the nearest percent; cost uses a 6-character field (full cents up to `$99.99`, otherwise whole dollars then compact `$12.3M`) with one space after the percent sign. For example: `Dev Laptop 50%  $5.00`.
-- Zero-cost keys are omitted. If more than five keys have usage, the top four are shown plus an `OTHER` row aggregating the rest. With no positive usage the screen shows `NO API KEY USAGE`.
+- Zero-cost keys are omitted. If there are more than five keys with usage, tapping advances to the next page of keys (five per page) instead of leaving the screen; after the last key page, the next tap returns to Page 1. Shares always use the total across all keys, not just the current page.
+- If refreshed key data shrinks the page count while a later page is open, the page index is clamped to the new last page.
+- With no positive usage the screen shows `NO API KEY USAGE` on one page.
 - Rows start at the top of the screen with 5 px of blank space between lines (13 px line pitch).
 - Missing key names fall back to the service-account name, then `Removed key`.
 - Uses the same current Go billing-period dates as page 2 and queries `GET https://opencode.ai/console/api/usage/keys?range=30d&from=<period start>&to=<period end cap>` (workspace-wide, no `userId` or `includeLegacyKeys`, exactly like the Console team keys view).
@@ -242,7 +244,7 @@ What to check in its output:
 
 Automated checks performed in this repo:
 
-- `pio test -e native` (through `tools\test-native.ps1`): 18 tests PASS — UTC parsing/labels/dates/calendar-month math/billing-period query range, countdown/money/compact formats, exact page lines and 21-column edge cases (including API key shares, top-5+OTHER aggregation and empty usage), JSON parsing for Go/identity/usage summary/API key usage with filters and large unrelated fields, HTTP status/header/chunk parsing, Console auth/backoff state, touch timing, setup form merge/escape.
+- `pio test -e native` (through `tools\test-native.ps1`): 18 tests PASS — UTC parsing/labels/dates/calendar-month math/billing-period query range, countdown/money/compact formats, exact page lines and 21-column edge cases (including API key paging, page clamping, share rounding and empty usage), JSON parsing for Go/identity/usage summary/API key usage with filters and large unrelated fields, HTTP status/header/chunk parsing, Console auth/backoff state, touch timing, setup form merge/escape.
 - `pio run -e esp32c3`: SUCCESS (arduino-esp32 2.0.17, 320 KB RAM / 4 MB flash target; ~12.7% RAM, ~76.9% of the 1.25 MB app partition).
 - Flashed over USB to the connected ESP32-C3; boot serial log shows `[go] ok`, `[console] identity ok`, `[console] stats ok`, `[console] keys ok (4 keys)` (no auth or transient failures).
 
@@ -254,7 +256,7 @@ Pending user-side checks (not run in this environment):
 | Flash on hardware (`pio run -e esp32c3 -t upload`) | Done (boot serial shows Go + Console stats/keys ok) |
 | Fresh boot shows setup AP/password/URL; blank-key form rejected; saved config reboots into Wi-Fi join | Awaiting hardware |
 | Page 1 values match the Go endpoint for all three windows | Awaiting hardware |
-| Tap cycles pages; page 2 billing-period Cost/Requests/Tokens and page 3 top API key shares match Console's current-period data | Awaiting hardware |
+| Tap cycles pages (and API key % subpages); page 2 billing-period Cost/Requests/Tokens and page 3 API key shares match Console's current-period data | Awaiting hardware |
 | Countdowns tick each minute; bars reflect percent used | Awaiting hardware |
 | Hold 10 s opens setup without toggling; 5 s hold does nothing; fresh 10 s hold on setup reboots immediately; portal times out after 3 min; blank fields keep existing keys | Awaiting hardware |
 | Invalid Console key → `CONSOLE KEY ERROR` on page 2 only; service-account key → `USE PERSONAL KEY`; restoring recovers | Awaiting hardware |
@@ -272,7 +274,7 @@ Pending user-side checks (not run in this environment):
 | `GO KEY ERROR 401/403` on page 1 | Go key is invalid/expired, belongs to a workspace without Go, or lacks the `Models` permission `/usage` needs. Verify it with the curl command in [Keys you need](#keys-you-need), then re-enter a valid key through the portal. |
 | `CONSOLE KEY ERROR` on page 2 or 3 | Console key invalid/expired or missing Usage: Read. `USE PERSONAL KEY` means a service-account key was used; create a personal key. |
 | Page 2 Cost/Requests/Tokens differ from Console | Page 2 covers the current Go billing period: whole UTC days from one calendar month before the Go monthly reset through today, capped at the day before the reset, with `includeLegacyKeys=true`. Console's `/usage/me` defaults to **Today** without `?range=`; compare the same dates/period. |
-| Page 3 API key shares differ from Console | Page 3 mirrors `/usage/team?range=period&view=keys`: same current-period dates, workspace-wide keys, cost metric, sorted descending. Zero-cost keys are omitted; beyond five keys only the top four plus `OTHER` are shown, and names are truncated to 10 characters. |
+| Page 3 API key shares differ from Console | Page 3 mirrors `/usage/team?range=period&view=keys`: same current-period dates, workspace-wide keys, cost metric, sorted descending and split across pages of five. Zero-cost keys are omitted and names are truncated to 10 characters; tap to advance pages. |
 | Values look frozen with a small dot bottom-right | Stale marker: the last fetch failed transiently (Wi-Fi, DNS, timeout, 429/5xx). The device keeps the last good values and retries with backoff. |
 | A quick tap was ignored | A blocking HTTPS call may have been in progress (up to 15 s timeout, usually ~1 s). Tap again; see Limits. |
 | SuperMini LED glows faintly | On some boards it is tied to GPIO 8 (I²C SDA) and follows bus traffic; cosmetic. |
