@@ -266,12 +266,12 @@ std::vector<std::string> apiKeyShareLines(const std::vector<ApiKeyUsage>& keys) 
       share = 100;
     }
     std::string shown = name.empty() ? std::string("Removed key") : name;
-    if (shown.size() > 8) {
-      shown.resize(8);
+    if (shown.size() > 10) {
+      shown.resize(10);
     }
     const std::string shareText = std::to_string(static_cast<unsigned long long>(share)) + "%";
-    return clampLine(padRight(shown, 8) + " " + padLeft(shareText, 4) + " " +
-                     padLeft(moneyForWidth(cost, 7), 7));
+    return clampLine(padRight(shown, 10) + padLeft(shareText, 4) + " " +
+                     padLeft(moneyForWidth(cost, 6), 6));
   };
 
   const size_t kMaxRows = 6;

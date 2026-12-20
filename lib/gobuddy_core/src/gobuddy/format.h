@@ -21,7 +21,8 @@ std::vector<std::string> goLines(const GoUsage& usage, int64_t nowEpoch);
 std::vector<std::string> billingLines(const BillingPeriod& period, const UsageStats& stats);
 
 // Page 3: up to 6 rows "<name> <share>% <cost>" sorted by cost descending.
-// Zero-cost keys are omitted; more than 6 keys shows the top 5 plus OTHER.
+// Names are up to 10 chars and cost fits 6 chars (up to $99.99, then whole
+// dollars/compact); more than 6 keys shows the top 5 plus OTHER.
 // No positive usage returns one "NO API KEY USAGE" line.
 std::vector<std::string> apiKeyShareLines(const std::vector<ApiKeyUsage>& keys);
 
