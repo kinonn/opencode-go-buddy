@@ -38,6 +38,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify.ps1
 
 - Use PlatformIO Core 6.2.0+; older 6.1.19 fails ESP32 `.d` dependency builds on Windows.
 - Backend Docker: `docker build -t opencode-go-buddy-backend:test backend`; `docker compose` config lives in `backend/compose.yaml` and expects `backend/.env`.
+- Hardware build dependencies: Adafruit SSD1306/GFX, ArduinoJson 7, PubSubClient 2.8, and BoopFace 0.2.3 (MIT, screen saver). Keep dependencies permissively licensed; do not add GPL libraries to this MIT repo.
 - `.gitattributes` enforces LF for source/docs/shell/Docker and CRLF checkout for `.ps1/.bat/.cmd`. Do not commit `.env`, `.pio/`, `.vscode/`, or built executables.
 
 ## Architecture and data flow
@@ -67,7 +68,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify.ps1
 - MQTT-only via `PubSubClient` (plain TCP 1883, no auth). Do not reintroduce direct HTTPS/API call code, certs, or API keys on device; legacy NVS keys `gokey`/`ckey` are removed in `config_store::load`.
 - App config NVS keys: `ssid`, `wpass`, `mhost`, `mport` (uint16 default 1883), `mtopic` (default `opencode-go-buddy`). `complete()` requires SSID, host, positive port, topic. Incomplete config opens setup AP `GoBuddy-Setup` / password `gobuddy-setup` / `192.168.4.1` with 3-minute timeout.
 - Setup portal form fields: `ssid`, `wpass`, `mhost`, `mport`, `mtopic`. Host is hostname/IP only (no scheme, colon, or port; port is separate). Blank Wi-Fi password keeps current pass only if SSID unchanged, otherwise open network. All validation lives in `lib/gobuddy_core/.../setup_form.*`.
-- Touch: <1 s tap cycles pages (tap on key page advances subpage, then returns to Page 1); 1–10 s ignored; 10 s hold opens setup once; fresh 10 s hold on setup reboots immediately. 30 ms debounce. Page 1 on boot.
+- Touch: <1 s tap exits screen saver without changing pages, otherwise cycles pages (tap on key page advances subpage, then returns to Page 1); 1-2 s ignored; 2 s hold enters robo-eyes screen saver once; 10 s hold opens setup once; fresh 10 s hold on setup reboots immediately; continuing a 2 s hold reaches setup at 10 s. 30 ms debounce. Page 1 on boot.
+- Screen saver: `cxlab/BoopFace@^0.2.3` (MIT) `Eyes` runs `Action::Idle` at 25 fps in a static 128x64 1-bit buffer (1024 bytes), rendered with `drawBitmap`; any subscribed MQTT callback exits it back to the same page, as does a tap.
 - MQTT client ID uses chip ID suffix; buffer 8192 bytes (`kMqttBufferSize`); subscribes QoS 1 to state/status/availability; retained state/status parsed with `parseStateJson`/`parseStatusJson` (all-or-nothing per message; leave prior cached data on malformed input).
 - View/state mapping: auth status takes precedence per source (`GO KEY ERROR` / `CONSOLE KEY ERROR`, second line HTTP code or `USE GO KEY`/`USE PERSONAL KEY`, third line `CHECK BACKEND`). `stale` or auth marks data with 3×3 dot at `(124,60)`. Backend availability `offline`/MQTT loss marks all data stale; no-data messages: `NO GO DATA YET\nRETRYING...` (Go), `CONSOLE DATA\nUNAVAILABLE` (billing/keys), `BACKEND OFFLINE...` / link messages when offline.
 - OLED 128×64 SSD1306 I²C address `0x3C` (SDA 8, SCL 9); touch GPIO 7. Every rendered line is max 21 columns.

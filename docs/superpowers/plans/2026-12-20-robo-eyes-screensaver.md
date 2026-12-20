@@ -1,6 +1,6 @@
 # Robo Eyes Screen Saver Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Enter a BoopFace animated-eyes screen saver by holding touch 2 s, and exit on tap or any incoming MQTT message.
 
@@ -38,11 +38,11 @@
 **Interfaces:**
 - Produces: `TouchLogic::Event { None, Tap, ScreenSaver, OpenSetup }`; `ScreenSaver` emitted once at >=2000 ms while held; `OpenSetup` once at >=10000 ms.
 
-- [ ] **Step 1: Add failing tests** for 2 s threshold, once-per-press, release after 2 s not Tap, 1–2 s release ignored, and both events on continuous hold.
-- [ ] **Step 2: Run native tests** (`powershell -NoProfile -ExecutionPolicy Bypass -File tools\test-native.ps1`) and confirm failure.
-- [ ] **Step 3: Implement** `screenSaverFired_`; prioritize `OpenSetup` if a single update crosses both; release never emits Tap after either hold event.
-- [ ] **Step 4: Run native tests** and confirm all pass.
-- [ ] **Step 5: Commit** `feat: add 2-second touch hold event for screen saver`.
+- [x] **Step 1: Add failing tests** for 2 s threshold, once-per-press, release after 2 s not Tap, 1–2 s release ignored, and both events on continuous hold.
+- [x] **Step 2: Run native tests** (`powershell -NoProfile -ExecutionPolicy Bypass -File tools\test-native.ps1`) and confirm failure.
+- [x] **Step 3: Implement** `screenSaverFired_`; prioritize `OpenSetup` if a single update crosses both; release never emits Tap after either hold event.
+- [x] **Step 4: Run native tests** and confirm all pass.
+- [x] **Step 5: Commit** `feat: add 2-second touch hold event for screen saver`.
 
 ### Task 2: BoopFace UI adapter and main loop integration
 
@@ -56,11 +56,11 @@
 - Consumes: `TouchLogic::Event::ScreenSaver`, `boopface::Eyes` (buffer 1024 bytes, `begin`, `play(Action::Idle, now)`, `update(now)`, `data`, `width`, `height`).
 - Produces: `bool uiEnterEyes(uint32_t nowMs)` and `void uiRenderEyes(uint32_t nowMs)`.
 
-- [ ] **Step 1: Add dependency** `cxlab/BoopFace@^0.2.3` to `[env:esp32c3]` lib_deps.
-- [ ] **Step 2: Implement UI adapter**: static `boopface::Eyes` and `uint8_t` buffer `((128+7)/8)*64`; configure 128×64 at 25 fps; draw frames with `display.clearDisplay()`, `display.drawBitmap(0, 0, eyes.data(), 128, 64, SSD1306_WHITE)`, `display.display()`.
-- [ ] **Step 3: Integrate main loop**: add `bool screenSaver`; on `ScreenSaver` enter mode; on `Tap` while active exit without page change; set exit flag/dirty in `onMqttMessage` for any subscribed message; call `uiRenderEyes(ms)` while active instead of page redraw; preserve 10 s setup handling.
-- [ ] **Step 4: Run `tools\verify.ps1`** and confirm native tests + ESP32 build pass.
-- [ ] **Step 5: Commit** `feat: add RoboEyes screen saver mode`.
+- [x] **Step 1: Add dependency** `cxlab/BoopFace@^0.2.3` to `[env:esp32c3]` lib_deps.
+- [x] **Step 2: Implement UI adapter**: static `boopface::Eyes` and `uint8_t` buffer `((128+7)/8)*64`; configure 128×64 at 25 fps; draw frames with `display.clearDisplay()`, `display.drawBitmap(0, 0, eyes.data(), 128, 64, SSD1306_WHITE)`, `display.display()`.
+- [x] **Step 3: Integrate main loop**: add `bool screenSaver`; on `ScreenSaver` enter mode; on `Tap` while active exit without page change; set exit flag/dirty in `onMqttMessage` for any subscribed message; call `uiRenderEyes(ms)` while active instead of page redraw; preserve 10 s setup handling.
+- [x] **Step 4: Run `tools\verify.ps1`** and confirm native tests + ESP32 build pass.
+- [x] **Step 5: Commit** `feat: add RoboEyes screen saver mode`.
 
 ### Task 3: Documentation and hardware verification
 
@@ -68,6 +68,6 @@
 - Modify: `README.md`
 - Modify: `AGENTS.md`
 
-- [ ] **Step 1: Document** 2 s hold gesture, tap/MQTT exit, BoopFace MIT dependency, and idle animation behavior in README/AGENTS.
-- [ ] **Step 2: Flash to COM5** and verify serial/boot and device behavior.
-- [ ] **Step 3: Run `tools\verify.ps1`** and commit docs: `docs: document robo eyes screen saver`.
+- [x] **Step 1: Document** 2 s hold gesture, tap/MQTT exit, BoopFace MIT dependency, and idle animation behavior in README/AGENTS.
+- [x] **Step 2: Flash to COM5** and verify serial/boot and device behavior.
+- [x] **Step 3: Run `tools\verify.ps1`** and commit docs: `docs: document robo eyes screen saver`.
