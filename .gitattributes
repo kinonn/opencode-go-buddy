@@ -1,0 +1,24 @@
+* text=auto
+
+# Normalize source, config, docs, and shell scripts to LF on every platform.
+*.md text eol=lf
+*.go text eol=lf
+*.mod text eol=lf
+*.sum text eol=lf
+*.c text eol=lf
+*.cpp text eol=lf
+*.h text eol=lf
+*.hpp text eol=lf
+*.json text eol=lf
+*.ini text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.sh text eol=lf
+Dockerfile text eol=lf
+LICENSE text eol=lf
+*.example text eol=lf
+
+# Windows-native scripts use CRLF on checkout.
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
