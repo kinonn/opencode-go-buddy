@@ -346,25 +346,49 @@ void test_touch_logic() {
 
   TouchLogic d;
   d.update(true, 100);
-  TEST_ASSERT_TRUE(d.update(true, 3099) == TouchLogic::Event::None);
+  TEST_ASSERT_TRUE(d.update(true, 3099) == TouchLogic::Event::ScreenSaver);
   TEST_ASSERT_TRUE(d.update(true, 10099) == TouchLogic::Event::None);
   TEST_ASSERT_TRUE(d.update(true, 10100) == TouchLogic::Event::OpenSetup);
   TEST_ASSERT_TRUE(d.update(true, 20000) == TouchLogic::Event::None);
   TEST_ASSERT_TRUE(d.update(false, 20100) == TouchLogic::Event::None);
   // A fresh hold after release needs another full 10 s.
   TEST_ASSERT_TRUE(d.update(true, 30000) == TouchLogic::Event::None);
-  TEST_ASSERT_TRUE(d.update(true, 39999) == TouchLogic::Event::None);
+  TEST_ASSERT_TRUE(d.update(true, 39999) == TouchLogic::Event::ScreenSaver);
   TEST_ASSERT_TRUE(d.update(true, 40000) == TouchLogic::Event::OpenSetup);
 
   TouchLogic e;
   e.update(true, 5000);
   int opens = 0;
+  int screenSavers = 0;
   for (uint32_t t = 5010; t <= 16000; t += 10) {
-    if (e.update(true, t) == TouchLogic::Event::OpenSetup) {
+    const TouchLogic::Event event = e.update(true, t);
+    if (event == TouchLogic::Event::OpenSetup) {
       ++opens;
+    } else if (event == TouchLogic::Event::ScreenSaver) {
+      ++screenSavers;
     }
   }
   TEST_ASSERT_EQUAL_INT(1, opens);
+  TEST_ASSERT_EQUAL_INT(1, screenSavers);
+
+  TouchLogic screenSaver;
+  screenSaver.update(true, 100);
+  TEST_ASSERT_TRUE(screenSaver.update(true, 2099) == TouchLogic::Event::None);
+  TEST_ASSERT_TRUE(screenSaver.update(true, 2100) == TouchLogic::Event::ScreenSaver);
+  TEST_ASSERT_TRUE(screenSaver.update(true, 2500) == TouchLogic::Event::None);
+  TEST_ASSERT_TRUE(screenSaver.update(false, 2600) == TouchLogic::Event::None);
+  // A fresh 2 s hold after release emits ScreenSaver again.
+  TEST_ASSERT_TRUE(screenSaver.update(true, 3000) == TouchLogic::Event::None);
+  TEST_ASSERT_TRUE(screenSaver.update(true, 4999) == TouchLogic::Event::None);
+  TEST_ASSERT_TRUE(screenSaver.update(true, 5000) == TouchLogic::Event::ScreenSaver);
+  TEST_ASSERT_TRUE(screenSaver.update(true, 12999) == TouchLogic::Event::None);
+  TEST_ASSERT_TRUE(screenSaver.update(true, 13000) == TouchLogic::Event::OpenSetup);
+  TEST_ASSERT_TRUE(screenSaver.update(true, 13100) == TouchLogic::Event::None);
+
+  TouchLogic skipToSetup;
+  skipToSetup.update(true, 100);
+  TEST_ASSERT_TRUE(skipToSetup.update(true, 10200) == TouchLogic::Event::OpenSetup);
+  TEST_ASSERT_TRUE(skipToSetup.update(true, 10300) == TouchLogic::Event::None);
 }
 
 void test_setup_form_merge_and_escape() {
