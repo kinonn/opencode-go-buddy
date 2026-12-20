@@ -5,7 +5,7 @@ A standalone ESP32-C3 desk display for a single OpenCode Go subscriber, backed b
 - **Page 1**: Go 5-hour, weekly and monthly allowance meters with percent used, reset countdowns and bars.
 - **Page 2**: current Go billing-period usage: UTC period dates, **Cost**, exact **Requests**, and **Tokens**.
 - **Page 3**: API-key share of current-period usage, five keys per page.
-- A quick tap on the TTP223 touch sensor cycles pages; on Page 3 taps advance through key pages before returning to Page 1. Holding the sensor for 2 seconds shows an animated robo-eyes screen saver, exited by a tap or any incoming MQTT message.
+- A quick tap on the TTP223 touch sensor cycles pages; on Page 3 taps advance through key pages before returning to Page 1. Holding the sensor for 2 seconds, or leaving it idle for 10 minutes with no new MQTT message or tap, shows an animated robo-eyes screen saver, exited by a tap or any incoming MQTT message.
 - The **ESP32 is MQTT-only**: it stores only Wi-Fi and MQTT broker settings, with no OpenCode API keys or HTTPS client.
 - The **Go backend container** polls OpenCode, normalizes the data, publishes retained MQTT state only when it changes, exposes Home Assistant MQTT Discovery, and serves `/healthz`.
 
@@ -250,7 +250,7 @@ Optional clean start before flashing: `pio run -e esp32c3 -t erase` (also clears
 | Hold 10 s | Open setup portal immediately; continuing a 2 s hold reaches setup |
 | On setup screen: fresh 10 s hold | Reboot immediately |
 
-Input is debounced for 30 ms. Page 1 is selected on every boot.
+Input is debounced for 30 ms. Page 1 is selected on every boot. If no new MQTT message or tap occurs for 10 minutes, the robo-eyes screen saver starts automatically.
 
 ### Screens and status
 
@@ -259,7 +259,7 @@ Dates, resets and month boundaries are **UTC**. Countdowns tick locally from rec
 - **Page 1:** `5-hour`, `Weekly`, `Monthly` with percent used, right-aligned countdowns (`20d17h`, `1d12h`, `4h49m`, `49m`, `<1m`, `now`), and bars filled by used fraction. `rate-limited` is shown as 100%.
 - **Page 2:** `Period`, `Cost`, `Requests`, `Tokens`; `Period` shows UTC billing dates, `Cost` is USD with compact fallback, `Requests` is exact up to 12 digits then compact, and `Tokens` is compact. `<$0.01` shows for positive sub-cent costs.
 - **Page 3:** five rows per page, sorted by cost descending, formatted as `name share% cost` in 21 columns. Names truncate to 10 characters, zero-cost keys are omitted, and shares use total positive key cost. Taps advance through key pages then return to Page 1; no usage shows `NO API KEY USAGE`.
-- **Screen saver:** holding touch for 2 seconds shows BoopFace animated robot eyes (idle glance/blink at 25 fps). A tap exits to the same page without paging; any incoming MQTT state/status/availability message also exits. Holding through to 10 seconds still opens setup.
+- **Screen saver:** holding touch for 2 seconds, or 10 minutes without a new MQTT message or tap, shows BoopFace animated robot eyes (idle glance/blink at 25 fps). A tap exits to the same page without paging; any incoming MQTT state/status/availability message also exits. Holding through to 10 seconds still opens setup.
 - **Auth errors:** `GO KEY ERROR` (Page 1) or `CONSOLE KEY ERROR` (Pages 2/3), with HTTP code or `USE GO KEY`/`USE PERSONAL KEY` and `CHECK BACKEND`; other pages remain usable.
 - **Staleness/offline:** `stale` or `auth` marks retained data with a 3×3 bottom-right dot. With no data, messages are `NO GO DATA YET\nRETRYING...` (Page 1) or `CONSOLE DATA\nUNAVAILABLE` (Pages 2/3). Backend LWT `offline` or MQTT/Wi-Fi loss marks all data stale; auth screens take precedence. MQTT reconnects resubscribe and receive retained messages.
 

@@ -23,6 +23,7 @@ constexpr uint32_t kWifiConnectTimeoutMs = 20000;
 constexpr uint32_t kNtpWaitMs = 15000;
 constexpr uint32_t kMqttRetryMinMs = 2000;
 constexpr uint32_t kMqttRetryMaxMs = 30000;
+constexpr uint32_t kInactivityScreenSaverMs = 10UL * 60UL * 1000UL;
 constexpr uint16_t kMqttBufferSize = 8192;
 constexpr time_t kMinValidTime = 1700000000;
 constexpr time_t kNtpResyncSec = 6 * 3600;
@@ -63,6 +64,7 @@ struct AppState {
   time_t lastNtpSyncAt = 0;
   time_t lastMinuteKey = -1;
   bool screenSaver = false;
+  uint32_t lastActivityMs = 0;
   const char* goMessage = "CONNECTING WIFI...";
   bool dirty = true;
 };
@@ -180,7 +182,7 @@ void exitScreenSaver(const char* reason) {
   Serial.printf("[screensaver] exit (%s)\n", reason);
 }
 
-void enterScreenSaver(uint32_t ms) {
+void enterScreenSaver(uint32_t ms, const char* reason) {
   if (app.screenSaver) {
     return;
   }
@@ -190,7 +192,7 @@ void enterScreenSaver(uint32_t ms) {
   }
   app.screenSaver = true;
   app.dirty = false;
-  Serial.println("[screensaver] enter");
+  Serial.printf("[screensaver] enter (%s)\n", reason);
 }
 
 void startSetupPortal() {
@@ -297,6 +299,7 @@ void applyAvailabilityPayload(const uint8_t* payload, unsigned int length) {
 }
 
 void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
+  app.lastActivityMs = millis();
   exitScreenSaver("mqtt");
   if (app.stateTopic == topic) {
     applyStatePayload(payload, length);
@@ -337,6 +340,7 @@ void setup() {
   touchBegin();
   app = AppState();
   app.cfg = config_store::load();
+  app.lastActivityMs = millis();
 
   if (!app.cfg.complete()) {
     Serial.println("[boot] incomplete configuration; opening setup portal");
@@ -401,8 +405,9 @@ void loop() {
   if (touchEvent == gobuddy::TouchLogic::Event::OpenSetup) {
     startSetupPortal();
   } else if (touchEvent == gobuddy::TouchLogic::Event::ScreenSaver) {
-    enterScreenSaver(ms);
+    enterScreenSaver(ms, "hold");
   } else if (touchEvent == gobuddy::TouchLogic::Event::Tap) {
+    app.lastActivityMs = ms;
     if (app.screenSaver) {
       exitScreenSaver("tap");
     } else {
@@ -502,6 +507,14 @@ void loop() {
         }
       }
     }
+  }
+
+  // Re-read millis() after MQTT callbacks, which stamp lastActivityMs with
+  // their own current time and would otherwise appear in the future vs `ms`.
+  const uint32_t activityMs = millis();
+  if (!app.screenSaver &&
+      static_cast<uint32_t>(activityMs - app.lastActivityMs) >= kInactivityScreenSaverMs) {
+    enterScreenSaver(activityMs, "idle");
   }
 
   if (app.screenSaver) {
