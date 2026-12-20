@@ -196,7 +196,7 @@ Data source: `GET https://opencode.ai/inference/go/v1/usage` with the Go key.
 - Up to five rows sorted by Cost descending, matching Console's `/usage/team?range=period&view=keys` table. Each row is `name share% cost` in 21 columns.
 - Key names use up to 10 characters; share is the key's cost divided by the sum of all keys' cost for the period, rounded to the nearest percent; cost uses a 6-character field (full cents up to `$99.99`, otherwise whole dollars then compact `$12.3M`) with one space after the percent sign. For example: `Dev Laptop 50%  $5.00`.
 - Zero-cost keys are omitted. If more than five keys have usage, the top four are shown plus an `OTHER` row aggregating the rest. With no positive usage the screen shows `NO API KEY USAGE`.
-- Rows are separated by 5 px of blank space (13 px line pitch) and vertically centered above the stale-marker area.
+- Rows start at the top of the screen with 5 px of blank space between lines (13 px line pitch).
 - Missing key names fall back to the service-account name, then `Removed key`.
 - Uses the same current Go billing-period dates as page 2 and queries `GET https://opencode.ai/console/api/usage/keys?range=30d&from=<period start>&to=<period end cap>` (workspace-wide, no `userId` or `includeLegacyKeys`, exactly like the Console team keys view).
 

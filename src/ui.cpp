@@ -198,14 +198,9 @@ void uiRenderKeys(const KeysView& view) {
   switch (view.kind) {
     case PageViewKind::Data: {
       const std::vector<std::string> lines = gobuddy::apiKeyShareLines(view.keys);
-      const int count = static_cast<int>(lines.size());
-      const int lineHeight = 8;
-      const int lineGap = 5;
-      const int pitch = lineHeight + lineGap;
-      const int blockHeight = count * lineHeight + (count > 1 ? (count - 1) * lineGap : 0);
-      const int top = std::max(0, (60 - blockHeight) / 2);
-      for (int i = 0; i < count && i < 5; ++i) {
-        drawLeft(lines[static_cast<size_t>(i)], top + i * pitch);
+      constexpr int kLinePitch = 13;  // 8 px text + 5 px gap
+      for (size_t i = 0; i < lines.size() && i < 5; ++i) {
+        drawLeft(lines[i], static_cast<int>(i) * kLinePitch);
       }
       if (view.stale) {
         drawStaleMarker();
