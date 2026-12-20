@@ -22,7 +22,7 @@
 - Budget: never invent numbers. Use the working Console budget source; if neither works, show budget unavailable while still showing Cost/Requests/Tokens.
 - Tokens = `input + output + cache_read + cache_write_5m + cache_write_1h`. Money uses integer microcents: `1 USD = 100,000,000 microcents`.
 - Out of scope: PC bridge, OTA, battery, LED, animations, team views, budget editing, redistributing MakerWorld STLs.
-- Repo starts empty; implementation happens on branch `feat/opencode-go-buddy`. Run all commands from `<repo-root>`. Commit after every task.
+- Repo starts empty; implementation happens on branch `feat/opencode-go-buddy`. Run all commands from the repository root. Commit after every task.
 - If `pio` is missing, install with `py -m pip install platformio` (or the equivalent `python -m pip`).
 
 ## Review Focus

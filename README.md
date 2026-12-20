@@ -24,10 +24,10 @@ MQTT broker (plain LAN 1883, no auth)
 
 | Page 1 (default) | Page 2 | Page 3 |
 |---|---|---|
-| `5-hour   0%     4h49m` + bar | `Period  DEC 9 - JAN 9` | `Dev Laptop 50%  $5.00` |
-| `Weekly   2%     1d12h` + bar | `Cost           $12.34` | `QA Runner  30%  $3.00` |
-| `Monthly  1%    20d17h` + bar | `Requests         4321` | `Tablet     15%  $1.50` |
-|  | `Tokens           5.7M` | `ops: ci ag  1%  $0.50` |
+| `5-hour  12%     4h49m` + bar | `Period  DEC 9 - JAN 9` | `Dev Laptop 50% $10.00` |
+| `Weekly  34%     1d12h` + bar | `Cost           $12.34` | `QA Runner  30%  $6.00` |
+| `Monthly 56%    20d17h` + bar | `Requests         4321` | `Tablet     15%  $3.00` |
+|  | `Tokens           5.7M` | `ops: ci ag  5%  $1.00` |
 
 The OLED is 128×64 monochrome with a 5×7 pixel font (21 columns), so the pages are compact adaptations of the wider Console screens.
 
@@ -209,9 +209,9 @@ State example (`<base>/state`):
 ```json
 {
   "go": {
-    "rolling": {"percent": 3, "resets_at": "2026-12-19T12:00:00Z"},
-    "weekly": {"percent": 4, "resets_at": "2026-12-21T00:00:00Z"},
-    "monthly": {"percent": 2, "resets_at": "2027-01-09T00:00:00Z"}
+    "rolling": {"percent": 12, "resets_at": "2026-12-19T12:00:00Z"},
+    "weekly": {"percent": 34, "resets_at": "2026-12-21T00:00:00Z"},
+    "monthly": {"percent": 56, "resets_at": "2027-01-09T00:00:00Z"}
   },
   "billing": {
     "period_start": "2026-12-09T00:00:00Z",
@@ -221,7 +221,7 @@ State example (`<base>/state`):
     "tokens": 5678901
   },
   "api_keys": [
-    {"name": "Dev Laptop", "share_percent": 50, "cost_micro_cents": 500000000, "cost_usd": 5}
+    {"name": "Dev Laptop", "share_percent": 50, "cost_micro_cents": 1000000000, "cost_usd": 10}
   ]
 }
 ```
@@ -247,7 +247,7 @@ With the MQTT integration connected to the same broker, the backend publishes re
 | `pause_start`, `pause_end` | time (HA 2026.5+) | writes `<base>/config/set`, state from `<base>/config` |
 
 - All sensors use availability mode `all` across the backend availability topic and their source topic (`go` / `billing` / `keys`). Backend crash (LWT), auth failure, or transient stale state marks the affected entities unavailable in HA. Controls only depend on the backend availability, so you can still adjust polling/pause during an OpenCode auth failure.
-- `api_keys` attributes include the complete sorted keys list from state, e.g. `{"top_key":"Dev Laptop","keys":[{"name":"Dev Laptop","share_percent":50,"cost_micro_cents":500000000,"cost_usd":5}, ...]}`.
+- `api_keys` attributes include the complete sorted keys list from state, e.g. `{"top_key":"Dev Laptop","keys":[{"name":"Dev Laptop","share_percent":50,"cost_micro_cents":1000000000,"cost_usd":10}, ...]}`.
 
 ## ESP32 firmware
 
@@ -324,7 +324,7 @@ All dates, resets and month boundaries are **UTC**. Countdowns tick locally from
 #### Page 3 — API key % usage share
 
 - Five rows per page, sorted by cost descending across all keys; each row is `name share% cost` in 21 columns.
-- Key names up to 10 characters; share is the key's share of total positive key cost rounded to nearest percent; cost uses a 6-character field (full cents up to `$99.99`, then whole dollars/compact). Example: `Dev Laptop 50%  $5.00`.
+- Key names up to 10 characters; share is the key's share of total positive key cost rounded to nearest percent; cost uses a 6-character field (full cents up to `$99.99`, then whole dollars/compact). Example: `Dev Laptop 50% $10.00`.
 - Zero-cost keys are omitted by the backend. More than five keys paginate: tapping advances to the next page; after the last page the next tap returns to Page 1. Shares use the total across all keys, not just the current page.
 - If refreshed keys shrink the page count while a later page is open, the page index is clamped to the new last page.
 - With no positive usage the screen shows `NO API KEY USAGE` on one page.

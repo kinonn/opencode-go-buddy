@@ -111,7 +111,7 @@ void test_api_key_share_lines() {
   assertLine("Dev Laptop 50%  $5.00", lines[0]);
   assertLine("QA Runner  30%  $3.00", lines[1]);
   assertLine("Tablet     15%  $1.50", lines[2]);
-  assertLine("ops: ci ag  1%  $0.50", lines[3]);
+  assertLine("ops: ci ag  5%  $0.50", lines[3]);
 
   std::vector<ApiKeyUsage> many;
   many.push_back(ApiKeyUsage("A", 4000000000ULL));
@@ -257,13 +257,13 @@ void test_parse_state_json() {
   TEST_ASSERT_TRUE(parseStateJson(
       "{\"billing\":{\"period_start\":\"2026-12-09T00:00:00Z\","
       "\"period_reset\":\"2027-01-09T00:00:00Z\","
-      "\"cost_micro_cents\":\"1234000000\",\"requests\":\"91\",\"tokens\":5678901}}",
+      "\"cost_micro_cents\":\"1234000000\",\"requests\":\"4321\",\"tokens\":5678901}}",
       partial));
   TEST_ASSERT_FALSE(partial.hasGo);
   TEST_ASSERT_TRUE(partial.hasBilling);
   TEST_ASSERT_FALSE(partial.hasKeys);
   TEST_ASSERT_EQUAL_UINT64(1234000000, partial.stats.costMicroCents);
-  TEST_ASSERT_EQUAL_UINT64(91, partial.stats.requests);
+  TEST_ASSERT_EQUAL_UINT64(4321, partial.stats.requests);
 
   StateUpdate before;
   before.hasGo = true;

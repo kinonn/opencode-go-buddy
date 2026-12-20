@@ -79,7 +79,7 @@ func TestFetchGoUsageNormalizationAndErrors(t *testing.T) {
 	if got.Rolling.ResetsAt.Format(time.RFC3339) != "2026-12-19T12:00:00Z" {
 		t.Fatalf("rolling reset = %s", got.Rolling.ResetsAt)
 	}
-	if !got.Monthly.ResetsAt.Equal(time.Date(2027, 1, 9, 5, 36, 50, 0, time.UTC)) {
+	if !got.Monthly.ResetsAt.Equal(time.Date(2027, 1, 9, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("monthly reset = %s", got.Monthly.ResetsAt)
 	}
 
@@ -152,8 +152,8 @@ func TestFetchUsageSummary(t *testing.T) {
 			t.Errorf("unexpected query: %s", r.URL.RawQuery)
 		}
 		_, _ = w.Write([]byte(`{"totalRequests":"4321","totalCostMicroCents":1234000000,
-			"totalInputTokens":100,"totalOutputTokens":20,"totalCacheReadTokens":5678000,
-			"totalCacheWrite5mTokens":30,"totalCacheWrite1hTokens":3,
+			"totalInputTokens":789,"totalOutputTokens":112,"totalCacheReadTokens":5678000,
+			"totalCacheWrite5mTokens":0,"totalCacheWrite1hTokens":0,
 			"services":[{"service":"inference","totalRequests":1,"totalCostMicroCents":2}]}`))
 	})
 	srv := httptest.NewServer(mux)
@@ -200,11 +200,11 @@ func TestFetchAPIKeysNormalization(t *testing.T) {
 			t.Errorf("keys query should be workspace-wide without legacy flag: %s", r.URL.RawQuery)
 		}
 		_, _ = w.Write([]byte(`[
-			{"keyId":"key_1","name":"Dev Laptop","serviceAccountName":"team: coding agents","totalCostMicroCents":500000000,"totalRequests":10},
-			{"keyId":"key_2","name":null,"serviceAccountName":"ops: ci agent","totalCostMicroCents":"50000000"},
+			{"keyId":"key_1","name":"Dev Laptop","serviceAccountName":"team: coding agents","totalCostMicroCents":1000000000,"totalRequests":10},
+			{"keyId":"key_2","name":null,"serviceAccountName":"ops: ci agent","totalCostMicroCents":"100000000"},
 			{"keyId":"key_3","name":"Idle","totalCostMicroCents":0},
 			{"keyId":"key_4","name":"QA Runner","totalCostMicroCents":300000000},
-			{"keyId":"key_5","name":"Tablet","totalCostMicroCents":150000000},
+			{"keyId":"key_5","name":"Tablet","totalCostMicroCents":200000000},
 			{"keyId":"key_6","name":"","serviceAccountName":null,"totalCostMicroCents":400000000}
 		]`))
 	})
@@ -215,12 +215,12 @@ func TestFetchAPIKeysNormalization(t *testing.T) {
 	if srcErr != nil {
 		t.Fatalf("FetchAPIKeys: %v", srcErr)
 	}
-	// Total positive cost = $5 + $0.50 + $3 + $1.50 + $4 = $14.
+	// Total positive cost = $10 + $1 + $3 + $2 + $4 = $20.
 	if len(got) != 5 {
 		t.Fatalf("len = %d, keys=%+v", len(got), got)
 	}
 	wantNames := []string{"Dev Laptop", "Removed key", "QA Runner", "Tablet", "ops: ci agent"}
-	wantShares := []int{36, 29, 21, 11, 4}
+	wantShares := []int{50, 20, 15, 10, 5}
 	for i := range wantNames {
 		if got[i].Name != wantNames[i] {
 			t.Errorf("key[%d].name = %q, want %q", i, got[i].Name, wantNames[i])
@@ -229,7 +229,7 @@ func TestFetchAPIKeysNormalization(t *testing.T) {
 			t.Errorf("key[%d].share = %d, want %d", i, got[i].SharePercent, wantShares[i])
 		}
 	}
-	if math.Abs(got[0].CostUSD-5) > 1e-9 || math.Abs(got[4].CostUSD-0.5) > 1e-9 {
+	if math.Abs(got[0].CostUSD-10) > 1e-9 || math.Abs(got[4].CostUSD-1) > 1e-9 {
 		t.Errorf("cost usd = %v / %v", got[0].CostUSD, got[4].CostUSD)
 	}
 

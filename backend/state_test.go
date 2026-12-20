@@ -20,9 +20,9 @@ func TestStateJSONAndChangeTracker(t *testing.T) {
 	}
 
 	goState := GoState{
-		Rolling: MeterState{Percent: 3, ResetsAt: time.Date(2026, 12, 19, 16, 44, 31, 0, time.UTC)},
+		Rolling: MeterState{Percent: 3, ResetsAt: time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)},
 		Weekly:  MeterState{Percent: 4, ResetsAt: time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)},
-		Monthly: MeterState{Percent: 2, ResetsAt: time.Date(2027, 1, 9, 5, 36, 50, 0, time.UTC)},
+		Monthly: MeterState{Percent: 2, ResetsAt: time.Date(2027, 1, 9, 0, 0, 0, 0, time.UTC)},
 	}
 	st := State{Go: &goState}
 	raw, err = st.JSON()
@@ -55,18 +55,18 @@ func TestStateJSONAndChangeTracker(t *testing.T) {
 
 func TestStateFullJSON(t *testing.T) {
 	goState := GoState{
-		Rolling: MeterState{Percent: 3, ResetsAt: time.Date(2026, 12, 19, 16, 44, 31, 0, time.UTC)},
+		Rolling: MeterState{Percent: 3, ResetsAt: time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)},
 		Weekly:  MeterState{Percent: 4, ResetsAt: time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)},
-		Monthly: MeterState{Percent: 2, ResetsAt: time.Date(2027, 1, 9, 5, 36, 50, 0, time.UTC)},
+		Monthly: MeterState{Percent: 2, ResetsAt: time.Date(2027, 1, 9, 0, 0, 0, 0, time.UTC)},
 	}
 	billing := BillingState{
-		PeriodStart:    time.Date(2026, 12, 9, 5, 36, 50, 0, time.UTC),
-		PeriodReset:    time.Date(2027, 1, 9, 5, 36, 50, 0, time.UTC),
+		PeriodStart:    time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC),
+		PeriodReset:    time.Date(2027, 1, 9, 0, 0, 0, 0, time.UTC),
 		CostMicroCents: 1234000000,
 		Requests:       4321,
 		Tokens:         5678901,
 	}
-	keys := []APIKeyUsage{{Name: "Dev Laptop", SharePercent: 50, CostMicroCents: 500000000, CostUSD: 5}}
+	keys := []APIKeyUsage{{Name: "Dev Laptop", SharePercent: 50, CostMicroCents: 1000000000, CostUSD: 10}}
 	st := State{Go: &goState, Billing: &billing, APIKeys: &keys}
 	raw, err := st.JSON()
 	if err != nil {
@@ -78,7 +78,7 @@ func TestStateFullJSON(t *testing.T) {
 		`"cost_micro_cents":1234000000`,
 		`"requests":4321`,
 		`"tokens":5678901`,
-		`"api_keys":[{"name":"Dev Laptop","share_percent":50,"cost_micro_cents":500000000,"cost_usd":5}]`,
+		`"api_keys":[{"name":"Dev Laptop","share_percent":50,"cost_micro_cents":1000000000,"cost_usd":10}]`,
 	} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("state JSON missing %s: %s", want, raw)
