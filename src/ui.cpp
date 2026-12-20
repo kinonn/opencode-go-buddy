@@ -16,6 +16,7 @@ namespace {
 
 constexpr uint8_t kOledAddress = 0x3C;
 constexpr int kCharWidth = 6;
+constexpr int kTopMargin = 4;
 
 Adafruit_SSD1306 display(128, 64, &Wire, -1);
 
@@ -145,12 +146,15 @@ void uiRenderGo(const GoView& view) {
     case PageViewKind::Data: {
       const std::vector<std::string> lines = gobuddy::goLines(view.usage, view.nowEpoch);
       if (lines.size() >= 3) {
-        drawLeft(lines[0], 0);
-        drawBar(2, 9, 124, 6, clampPercent(view.usage.rolling) / 100.0);
-        drawLeft(lines[1], 24);
-        drawBar(2, 33, 124, 6, clampPercent(view.usage.weekly) / 100.0);
-        drawLeft(lines[2], 48);
-        drawBar(2, 57, 124, 6, clampPercent(view.usage.monthly) / 100.0);
+        constexpr int kSectionPitch = 22;
+        drawLeft(lines[0], kTopMargin);
+        drawBar(2, kTopMargin + 9, 124, 6, clampPercent(view.usage.rolling) / 100.0);
+        drawLeft(lines[1], kTopMargin + kSectionPitch);
+        drawBar(2, kTopMargin + kSectionPitch + 9, 124, 6,
+                clampPercent(view.usage.weekly) / 100.0);
+        drawLeft(lines[2], kTopMargin + 2 * kSectionPitch);
+        drawBar(2, kTopMargin + 2 * kSectionPitch + 9, 124, 6,
+                clampPercent(view.usage.monthly) / 100.0);
       }
       if (view.stale) {
         drawStaleMarker();
@@ -173,10 +177,10 @@ void uiRenderBilling(const BillingView& view) {
     case PageViewKind::Data: {
       const std::vector<std::string> lines = gobuddy::billingLines(view.period, view.stats);
       if (lines.size() >= 4) {
-        drawLeft(lines[0], 0);
-        drawLeft(lines[1], 15);
-        drawLeft(lines[2], 28);
-        drawLeft(lines[3], 41);
+        drawLeft(lines[0], kTopMargin);
+        drawLeft(lines[1], kTopMargin + 15);
+        drawLeft(lines[2], kTopMargin + 28);
+        drawLeft(lines[3], kTopMargin + 41);
       }
       if (view.stale) {
         drawStaleMarker();
@@ -200,7 +204,7 @@ void uiRenderKeys(const KeysView& view) {
       const std::vector<std::string> lines = gobuddy::apiKeyShareLines(view.keys, view.page);
       constexpr int kLinePitch = 13;  // 8 px text + 5 px gap
       for (size_t i = 0; i < lines.size() && i < 5; ++i) {
-        drawLeft(lines[i], static_cast<int>(i) * kLinePitch);
+        drawLeft(lines[i], kTopMargin + static_cast<int>(i) * kLinePitch);
       }
       if (view.stale) {
         drawStaleMarker();
