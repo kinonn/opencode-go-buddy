@@ -10,9 +10,9 @@ A standalone ESP32-C3 desk display for a single OpenCode Go subscriber.
 | Page 1 (default) | Page 2 |
 |---|---|
 | `GO        RENEW JAN 9` | `MONTHLY BUDGET $50.00` |
-| `5-HOUR   0%  in 4h49m` + bar | `LEFT $50.00/$50.00` + bar |
-| `WEEKLY   2%  in 1d12h` + bar | `SPENT $0.00 RST JAN 1` |
-| `MONTHLY  1% in 20d17h` + bar | `COST $12.34  REQ 4321` / `TOKENS 5.7M` |
+| `5-HOUR   0%     4h49m` + bar | `LEFT $50.00/$50.00` + bar |
+| `WEEKLY   2%     1d12h` + bar | `SPENT $0.00 RST JAN 1` |
+| `MONTHLY  1%    20d17h` + bar | `COST $12.34  REQ 4321` / `TOKENS 5.7M` |
 
 The OLED is 128×64 monochrome with a 5×7 pixel font (21 columns), so both pages are compact adaptations of the wider Console screenshots.
 
@@ -177,7 +177,7 @@ Data source: `GET https://opencode.ai/inference/go/v1/usage` with the Go key.
 - `rolling` → `5-HOUR`, `weekly` → `WEEKLY`, `monthly` → `MONTHLY`.
 - Percent is **used** (0–100), matching the API and Console. `status == "rate-limited"` is shown as 100% with a full bar. Unknown statuses fall back to the returned percent.
 - `RENEW JAN 9` is the UTC date of `monthly.resetsAt` (the year is omitted to fit 21 columns).
-- Countdowns are computed locally from each `resetsAt`: `20d17h`, `1d12h`, `4h49m`, `49m`, `<1m`, `now`. The `in ` prefix is dropped for 100% figures when needed to keep the row within 21 columns.
+- Countdowns are computed locally from each `resetsAt` and right-aligned without an `in` prefix: `20d17h`, `1d12h`, `4h49m`, `49m`, `<1m`, `now`. For 100% figures the percent uses a 4-column field so the countdown still fits within 21 columns.
 - Bars fill by used fraction; 1% shows a visible one-pixel sliver.
 
 ### Page 2 — Console budget and month-to-date usage

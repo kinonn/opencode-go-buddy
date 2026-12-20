@@ -85,9 +85,9 @@ void test_go_lines() {
   const std::vector<std::string> lines = goLines(u, now);
   TEST_ASSERT_EQUAL_UINT(4, lines.size());
   assertLine("GO        RENEW JAN 9", lines[0]);
-  assertLine("5-HOUR   0%  in 4h49m", lines[1]);
-  assertLine("WEEKLY   2%  in 1d12h", lines[2]);
-  assertLine("MONTHLY  1% in 20d17h", lines[3]);
+  assertLine("5-HOUR   0%     4h49m", lines[1]);
+  assertLine("WEEKLY   2%     1d12h", lines[2]);
+  assertLine("MONTHLY  1%    20d17h", lines[3]);
 }
 
 void test_budget_lines() {

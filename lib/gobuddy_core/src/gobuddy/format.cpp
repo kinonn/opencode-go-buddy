@@ -100,8 +100,7 @@ std::string meterLine(const char* label, const GoMeter& meter, int64_t nowEpoch)
   const std::string labelField = padRight(label, 7);
 
   if (pct.size() <= 3) {
-    const std::string cdText = cd == "now" ? cd : "in " + cd;
-    return labelField + " " + padLeft(pct, 3) + " " + padLeft(cdText, 9);
+    return labelField + " " + padLeft(pct, 3) + " " + padLeft(cd, 9);
   }
   return labelField + " " + pct + " " + padLeft(cd, 8);
 }
