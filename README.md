@@ -10,10 +10,10 @@ A standalone ESP32-C3 desk display for a single OpenCode Go subscriber.
 
 | Page 1 (default) | Page 2 | Page 3 |
 |---|---|---|
-| `GO        RENEW JAN 9` | `DEC 9 - JAN 9` | `Dev Laptop 50%  $5.00` |
-| `5-HOUR   0%     4h49m` + bar | `COST $12.34` | `QA Runner  30%  $3.00` |
-| `WEEKLY   2%     1d12h` + bar | `REQUESTS 91` | `Tablet     15%  $1.50` |
-| `MONTHLY  1%    20d17h` + bar | `TOKENS 5.7M` | `ops: ci ag  1%  $0.50` |
+| `GO        RENEW JAN 9` | `Period  DEC 9 - JAN 9` | `Dev Laptop 50%  $5.00` |
+| `5-HOUR   0%     4h49m` + bar | `Cost           $12.34` | `QA Runner  30%  $3.00` |
+| `WEEKLY   2%     1d12h` + bar | `Requests         4321` | `Tablet     15%  $1.50` |
+| `MONTHLY  1%    20d17h` + bar | `Tokens           5.7M` | `ops: ci ag  1%  $0.50` |
 
 The OLED is 128×64 monochrome with a 5×7 pixel font (21 columns), so the pages are compact adaptations of the wider Console screenshots.
 
@@ -183,11 +183,12 @@ Data source: `GET https://opencode.ai/inference/go/v1/usage` with the Go key.
 
 ### Page 2 — Go billing-period usage
 
-- `DEC 9 - JAN 9` — UTC dates of the current Go billing period, ending at the Go monthly meter's `monthly.resetsAt` (the same reset date shown on page 1); the start is the same UTC date/time one calendar month earlier, with the day clamped for shorter months.
-- `COST $12.34` — `totalCostMicroCents / 100,000,000` (dollars). This is the Console usage amount, including Go usage inside the plan.
-- `REQUESTS 91` — `totalRequests` shown as an exact integer (up to 12 digits fit one line; larger values fall back to compact).
-- `TOKENS 5.7M` — `totalInputTokens + totalOutputTokens + totalCacheReadTokens + totalCacheWrite5mTokens + totalCacheWrite1hTokens`, compact for large values. Output already includes reasoning tokens.
-- Cost and Tokens adapt to 21 columns (money shows `<$0.01` for positive sub-cent amounts; cost falls back from cents to whole dollars to compact).
+- Labels are `Period`, `Cost`, `Requests`, and `Tokens`, left-aligned; each value is right-justified to column 21.
+- `Period  DEC 9 - JAN 9` — UTC dates of the current Go billing period, ending at the Go monthly meter's `monthly.resetsAt` (the same reset date shown on page 1); the start is the same UTC date/time one calendar month earlier, with the day clamped for shorter months. For period dates too wide to leave a space after `Period`, the ` - ` separator is compacted to `-`.
+- `Cost           $12.34` — `totalCostMicroCents / 100,000,000` (dollars). This is the Console usage amount, including Go usage inside the plan.
+- `Requests         4321` — `totalRequests` shown as an exact integer (up to 12 digits fit one line; larger values fall back to compact).
+- `Tokens           5.7M` — `totalInputTokens + totalOutputTokens + totalCacheReadTokens + totalCacheWrite5mTokens + totalCacheWrite1hTokens`, compact for large values. Output already includes reasoning tokens.
+- Values adapt to the remaining width: money shows `<$0.01` for positive sub-cent amounts and cost falls back from cents to whole dollars to compact.
 - The summary query sets `range=30d`, `from=<UTC date of the period start>`, `to=min(today UTC, reset date − 1 day)`, and `includeLegacyKeys=true`, matching Console's **This period** semantics: whole UTC days, never crossing the reset day, and including legacy-key usage that the public CSV export omits.
 
 ### Page 3 — API key usage share

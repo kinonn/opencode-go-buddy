@@ -34,6 +34,12 @@ std::string padRight(const std::string& text, size_t width) {
   return text + std::string(width - text.size(), ' ');
 }
 
+std::string labeledLine(const std::string& label, const std::string& value) {
+  const size_t used = label.size() + value.size();
+  const size_t spaces = kLineCols > used ? kLineCols - used : 1;
+  return clampLine(label + std::string(spaces, ' ') + value);
+}
+
 std::string moneyFull(uint64_t microCents) {
   if (microCents == 0) {
     return "$0.00";
@@ -214,23 +220,27 @@ std::vector<std::string> billingLines(const BillingPeriod& period, const UsageSt
 
   std::vector<std::string> lines;
   lines.reserve(4);
-  lines.push_back(clampLine(std::string(startBuf) + " - " + resetBuf));
+  std::string range = std::string(startBuf) + " - " + resetBuf;
+  if (range.size() > kLineCols - 7) {
+    range = std::string(startBuf) + "-" + resetBuf;
+  }
+  lines.push_back(labeledLine("Period", range));
 
   const MoneyStyle styles[] = {MoneyStyle::Full, MoneyStyle::Whole, MoneyStyle::Compact};
-  std::string cost;
+  std::string costValue;
   for (size_t i = 0; i < 3; ++i) {
-    cost = "COST " + money(styles[i], stats.costMicroCents);
-    if (cost.size() <= kLineCols) {
+    costValue = money(styles[i], stats.costMicroCents);
+    if (costValue.size() <= kLineCols - 5) {
       break;
     }
   }
-  lines.push_back(clampLine(cost));
+  lines.push_back(labeledLine("Cost", costValue));
 
   const std::string exact = std::to_string(static_cast<unsigned long long>(stats.requests));
   const std::string requests =
       exact.size() <= kLineCols - 9 ? exact : formatCompact(stats.requests);
-  lines.push_back(clampLine("REQUESTS " + requests));
-  lines.push_back(clampLine("TOKENS " + formatCompact(stats.tokens)));
+  lines.push_back(labeledLine("Requests", requests));
+  lines.push_back(labeledLine("Tokens", formatCompact(stats.tokens)));
   return lines;
 }
 

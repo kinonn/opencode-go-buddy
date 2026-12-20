@@ -145,10 +145,16 @@ void test_billing_lines() {
   const UsageStats s(1234000000, 4321, 5678901);
   const std::vector<std::string> lines = billingLines(p, s);
   TEST_ASSERT_EQUAL_UINT(4, lines.size());
-  assertLine("DEC 9 - JAN 9", lines[0]);
-  assertLine("COST $12.34", lines[1]);
-  assertLine("REQUESTS 91", lines[2]);
-  assertLine("TOKENS 5.7M", lines[3]);
+  assertLine("Period  DEC 9 - JAN 9", lines[0]);
+  assertLine("Cost           $12.34", lines[1]);
+  assertLine("Requests         4321", lines[2]);
+  assertLine("Tokens           5.7M", lines[3]);
+
+  BillingPeriod longPeriod;
+  TEST_ASSERT_TRUE(parseIso8601Utc("2026-09-30T12:00:00Z", longPeriod.startsAt));
+  TEST_ASSERT_TRUE(parseIso8601Utc("2026-10-30T12:00:00Z", longPeriod.resetsAt));
+  const std::vector<std::string> longLines = billingLines(longPeriod, UsageStats());
+  assertLine("Period  SEP 30-OCT 30", longLines[0]);
 }
 
 void test_api_key_share_lines() {
@@ -258,23 +264,23 @@ void test_lines_fit_edges() {
   UsageStats zero;
   std::vector<std::string> z = billingLines(p, zero);
   TEST_ASSERT_EQUAL_UINT(4, z.size());
-  assertLine("DEC 9 - JAN 9", z[0]);
-  assertLine("COST $0.00", z[1]);
-  assertLine("REQUESTS 0", z[2]);
-  assertLine("TOKENS 0", z[3]);
+  assertLine("Period  DEC 9 - JAN 9", z[0]);
+  assertLine("Cost            $0.00", z[1]);
+  assertLine("Requests            0", z[2]);
+  assertLine("Tokens              0", z[3]);
 
   UsageStats tiny(1, 1250, 999950);
   std::vector<std::string> bt = billingLines(p, tiny);
   for (std::vector<std::string>::const_iterator it = bt.begin(); it != bt.end(); ++it) {
     TEST_ASSERT_TRUE(it->size() <= kLineCols);
   }
-  assertLine("COST <$0.01", bt[1]);
-  assertLine("REQUESTS 1250", bt[2]);
-  assertLine("TOKENS 1M", bt[3]);
+  assertLine("Cost           <$0.01", bt[1]);
+  assertLine("Requests         1250", bt[2]);
+  assertLine("Tokens             1M", bt[3]);
 
   UsageStats thousands(1234000000, 9999, 5678901);
   std::vector<std::string> k = billingLines(p, thousands);
-  assertLine("REQUESTS 9999", k[2]);
+  assertLine("Requests         9999", k[2]);
 
   UsageStats huge(123456000000ULL, 9999999999999ULL, 123456789012345ULL);
   std::vector<std::string> h = billingLines(p, huge);
