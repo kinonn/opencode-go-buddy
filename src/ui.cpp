@@ -145,12 +145,12 @@ void uiRenderGo(const GoView& view) {
       const std::vector<std::string> lines = gobuddy::goLines(view.usage, view.nowEpoch);
       if (lines.size() >= 4) {
         drawLeft(lines[0], 0);
-        drawLeft(lines[1], 11);
-        drawBar(2, 20, 124, 6, clampPercent(view.usage.rolling) / 100.0);
-        drawLeft(lines[2], 29);
-        drawBar(2, 38, 124, 6, clampPercent(view.usage.weekly) / 100.0);
-        drawLeft(lines[3], 47);
-        drawBar(2, 56, 124, 6, clampPercent(view.usage.monthly) / 100.0);
+        drawLeft(lines[1], 13);
+        drawBar(2, 22, 124, 6, clampPercent(view.usage.rolling) / 100.0);
+        drawLeft(lines[2], 31);
+        drawBar(2, 40, 124, 6, clampPercent(view.usage.weekly) / 100.0);
+        drawLeft(lines[3], 49);
+        drawBar(2, 58, 124, 6, clampPercent(view.usage.monthly) / 100.0);
       }
       if (view.stale) {
         drawStaleMarker();
