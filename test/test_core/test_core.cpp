@@ -131,11 +131,10 @@ void test_go_lines() {
   u.weekly = {2, false, now + 86400 + 12 * 3600};
   u.monthly = {1, false, now + 20 * 86400 + 17 * 3600};
   const std::vector<std::string> lines = goLines(u, now);
-  TEST_ASSERT_EQUAL_UINT(4, lines.size());
-  assertLine("GO        RENEW JAN 9", lines[0]);
-  assertLine("5-HOUR   0%     4h49m", lines[1]);
-  assertLine("WEEKLY   2%     1d12h", lines[2]);
-  assertLine("MONTHLY  1%    20d17h", lines[3]);
+  TEST_ASSERT_EQUAL_UINT(3, lines.size());
+  assertLine("5-hour   0%     4h49m", lines[0]);
+  assertLine("Weekly   2%     1d12h", lines[1]);
+  assertLine("Monthly  1%    20d17h", lines[2]);
 }
 
 void test_billing_lines() {
@@ -261,9 +260,9 @@ void test_lines_fit_edges() {
   u.weekly = {2, false, now + 86400 + 12 * 3600};
   u.monthly = {37, true, now + 20 * 86400 + 17 * 3600};
   std::vector<std::string> go = goLines(u, now);
-  assertLine("MONTHLY 100%   20d17h", go[3]);
-  TEST_ASSERT_TRUE(go[1].size() == kLineCols);
-  TEST_ASSERT_EQUAL_STRING("now", go[1].substr(go[1].size() - 3).c_str());
+  assertLine("Monthly 100%   20d17h", go[2]);
+  TEST_ASSERT_TRUE(go[0].size() == kLineCols);
+  TEST_ASSERT_EQUAL_STRING("now", go[0].substr(go[0].size() - 3).c_str());
   for (std::vector<std::string>::const_iterator it = go.begin(); it != go.end(); ++it) {
     TEST_ASSERT_TRUE(it->size() <= kLineCols);
   }

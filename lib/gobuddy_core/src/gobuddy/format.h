@@ -13,7 +13,7 @@ std::string formatPercent(int percent);
 std::string formatMoney(uint64_t microCents);
 std::string formatCompact(uint64_t value);
 
-// Page 1: header + three meter rows (21 columns each).
+// Page 1: three meter rows (21 columns each).
 std::vector<std::string> goLines(const GoUsage& usage, int64_t nowEpoch);
 
 // Page 2: period date range, "COST ...", "REQUESTS ..." (exact), "TOKENS ..."

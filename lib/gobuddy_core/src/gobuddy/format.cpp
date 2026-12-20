@@ -195,20 +195,10 @@ std::string formatCompact(uint64_t value) {
 
 std::vector<std::string> goLines(const GoUsage& usage, int64_t nowEpoch) {
   std::vector<std::string> lines;
-  lines.reserve(4);
-
-  char dateBuf[16];
-  formatMonthDay(usage.monthly.resetsAt, dateBuf, sizeof dateBuf);
-  const std::string renew = std::string("RENEW ") + dateBuf;
-  if (renew.size() + 2 <= kLineCols) {
-    lines.push_back(clampLine(std::string("GO") + std::string(kLineCols - renew.size() - 2, ' ') + renew));
-  } else {
-    lines.push_back(clampLine(std::string("GO ") + renew));
-  }
-
-  lines.push_back(clampLine(meterLine("5-HOUR", usage.rolling, nowEpoch)));
-  lines.push_back(clampLine(meterLine("WEEKLY", usage.weekly, nowEpoch)));
-  lines.push_back(clampLine(meterLine("MONTHLY", usage.monthly, nowEpoch)));
+  lines.reserve(3);
+  lines.push_back(clampLine(meterLine("5-hour", usage.rolling, nowEpoch)));
+  lines.push_back(clampLine(meterLine("Weekly", usage.weekly, nowEpoch)));
+  lines.push_back(clampLine(meterLine("Monthly", usage.monthly, nowEpoch)));
   return lines;
 }
 

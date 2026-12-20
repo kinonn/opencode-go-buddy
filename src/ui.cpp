@@ -143,14 +143,13 @@ void uiRenderGo(const GoView& view) {
   switch (view.kind) {
     case PageViewKind::Data: {
       const std::vector<std::string> lines = gobuddy::goLines(view.usage, view.nowEpoch);
-      if (lines.size() >= 4) {
+      if (lines.size() >= 3) {
         drawLeft(lines[0], 0);
-        drawLeft(lines[1], 13);
-        drawBar(2, 22, 124, 6, clampPercent(view.usage.rolling) / 100.0);
-        drawLeft(lines[2], 31);
-        drawBar(2, 40, 124, 6, clampPercent(view.usage.weekly) / 100.0);
-        drawLeft(lines[3], 49);
-        drawBar(2, 58, 124, 6, clampPercent(view.usage.monthly) / 100.0);
+        drawBar(2, 9, 124, 6, clampPercent(view.usage.rolling) / 100.0);
+        drawLeft(lines[1], 24);
+        drawBar(2, 33, 124, 6, clampPercent(view.usage.weekly) / 100.0);
+        drawLeft(lines[2], 48);
+        drawBar(2, 57, 124, 6, clampPercent(view.usage.monthly) / 100.0);
       }
       if (view.stale) {
         drawStaleMarker();
