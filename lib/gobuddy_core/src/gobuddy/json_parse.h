@@ -31,4 +31,9 @@ bool parseIdentityJson(const char* json, IdentityInfo& out);
 // leaves out untouched.
 ParseStatus parseUsageSummaryJson(const char* json, UsageStats& out);
 
+// Parses the internal Console usage-by-API-key array for a period. Requires
+// totalCostMicroCents per entry; name falls back to serviceAccountName, then
+// "Removed key". Invalid input leaves out untouched.
+ParseStatus parseApiKeyUsageJson(const char* json, std::vector<ApiKeyUsage>& out);
+
 }  // namespace gobuddy

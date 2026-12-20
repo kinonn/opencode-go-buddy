@@ -40,4 +40,12 @@ struct BillingPeriod {
   BillingPeriod(int64_t s = 0, int64_t r = 0) : startsAt(s), resetsAt(r) {}
 };
 
+struct ApiKeyUsage {
+  std::string name;
+  uint64_t costMicroCents;
+
+  ApiKeyUsage() : name(), costMicroCents(0) {}
+  ApiKeyUsage(const std::string& n, uint64_t c) : name(n), costMicroCents(c) {}
+};
+
 }  // namespace gobuddy

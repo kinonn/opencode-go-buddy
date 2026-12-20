@@ -87,6 +87,17 @@ std::string money(MoneyStyle style, uint64_t microCents) {
   return moneyFull(microCents);
 }
 
+std::string moneyForWidth(uint64_t microCents, size_t width) {
+  const MoneyStyle styles[] = {MoneyStyle::Full, MoneyStyle::Whole, MoneyStyle::Compact};
+  for (size_t i = 0; i < 3; ++i) {
+    std::string text = money(styles[i], microCents);
+    if (text.size() <= width) {
+      return text;
+    }
+  }
+  return money(MoneyStyle::Compact, microCents);
+}
+
 int displayPercent(const GoMeter& meter) {
   if (meter.limited) {
     return 100;
@@ -220,6 +231,63 @@ std::vector<std::string> billingLines(const BillingPeriod& period, const UsageSt
       exact.size() <= kLineCols - 9 ? exact : formatCompact(stats.requests);
   lines.push_back(clampLine("REQUESTS " + requests));
   lines.push_back(clampLine("TOKENS " + formatCompact(stats.tokens)));
+  return lines;
+}
+
+std::vector<std::string> apiKeyShareLines(const std::vector<ApiKeyUsage>& keys) {
+  std::vector<ApiKeyUsage> positive;
+  positive.reserve(keys.size());
+  uint64_t total = 0;
+  for (size_t i = 0; i < keys.size(); ++i) {
+    if (keys[i].costMicroCents == 0) {
+      continue;
+    }
+    total += keys[i].costMicroCents;
+    positive.push_back(keys[i]);
+  }
+  if (positive.empty()) {
+    return std::vector<std::string>(1, "NO API KEY USAGE");
+  }
+  std::sort(positive.begin(), positive.end(),
+            [](const ApiKeyUsage& a, const ApiKeyUsage& b) {
+              if (a.costMicroCents != b.costMicroCents) {
+                return a.costMicroCents > b.costMicroCents;
+              }
+              return a.name < b.name;
+            });
+
+  auto makeRow = [&](const std::string& name, uint64_t cost) {
+    long double percent = 0.0L;
+    if (total > 0) {
+      percent = static_cast<long double>(cost) * 100.0L / static_cast<long double>(total);
+    }
+    uint64_t share = static_cast<uint64_t>(percent + 0.5L);
+    if (share > 100) {
+      share = 100;
+    }
+    std::string shown = name.empty() ? std::string("Removed key") : name;
+    if (shown.size() > 8) {
+      shown.resize(8);
+    }
+    const std::string shareText = std::to_string(static_cast<unsigned long long>(share)) + "%";
+    return clampLine(padRight(shown, 8) + " " + padLeft(shareText, 4) + " " +
+                     padLeft(moneyForWidth(cost, 7), 7));
+  };
+
+  const size_t kMaxRows = 6;
+  const size_t shownCount = positive.size() <= kMaxRows ? positive.size() : kMaxRows - 1;
+  std::vector<std::string> lines;
+  lines.reserve(kMaxRows);
+  for (size_t i = 0; i < shownCount; ++i) {
+    lines.push_back(makeRow(positive[i].name, positive[i].costMicroCents));
+  }
+  if (positive.size() > kMaxRows) {
+    uint64_t otherCost = 0;
+    for (size_t i = shownCount; i < positive.size(); ++i) {
+      otherCost += positive[i].costMicroCents;
+    }
+    lines.push_back(makeRow("OTHER", otherCost));
+  }
   return lines;
 }
 

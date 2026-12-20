@@ -11,6 +11,7 @@ namespace {
 const char* const kGoUsageUrl = "https://opencode.ai/inference/go/v1/usage";
 const char* const kMeUrl = "https://opencode.ai/console/api/v2/me";
 const char* const kUsageSummaryUrl = "https://opencode.ai/console/api/usage/summary";
+const char* const kUsageKeysUrl = "https://opencode.ai/console/api/usage/keys";
 
 constexpr size_t kJsonCap = 32768;
 
@@ -92,5 +93,26 @@ ApiResult fetchPeriodStats(const AppConfig& cfg, const std::string& workspaceId,
     return ApiResult(ApiStatus::Transient, http.status);
   }
   out = fresh;
+  return ApiResult(ApiStatus::Ok, http.status);
+}
+
+ApiResult fetchApiKeyUsage(const AppConfig& cfg, const std::string& workspaceId,
+                           const std::string& fromDate, const std::string& toDate,
+                           std::vector<gobuddy::ApiKeyUsage>& out) {
+  // Same query as Console's usage page with view=keys for one period.
+  const std::string url = std::string(kUsageKeysUrl) + "?range=30d&from=" +
+                          urlEncode(fromDate) + "&to=" + urlEncode(toDate);
+  const HttpResult http = httpsGetJson(url, cfg.consoleKey, workspaceId, kJsonCap);
+  if (!http.transportOk) {
+    return ApiResult(ApiStatus::Transient, 0);
+  }
+  if (http.status != 200) {
+    return ApiResult(classifyHttp(http.status), http.status);
+  }
+  std::vector<gobuddy::ApiKeyUsage> fresh;
+  if (gobuddy::parseApiKeyUsageJson(http.body.c_str(), fresh) != gobuddy::ParseStatus::Ok) {
+    return ApiResult(ApiStatus::Transient, http.status);
+  }
+  out.swap(fresh);
   return ApiResult(ApiStatus::Ok, http.status);
 }

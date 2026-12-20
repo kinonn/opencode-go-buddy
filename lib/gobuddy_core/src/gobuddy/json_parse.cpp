@@ -217,4 +217,44 @@ ParseStatus parseUsageSummaryJson(const char* json, UsageStats& out) {
   return ParseStatus::Ok;
 }
 
+ParseStatus parseApiKeyUsageJson(const char* json, std::vector<ApiKeyUsage>& out) {
+  if (json == nullptr) {
+    return ParseStatus::Invalid;
+  }
+  JsonDocument doc;
+  JsonDocument filter;
+  filter[0]["name"] = true;
+  filter[0]["serviceAccountName"] = true;
+  filter[0]["totalCostMicroCents"] = true;
+  if (deserializeJson(doc, json, DeserializationOption::Filter(filter)) ||
+      !doc.is<JsonArrayConst>()) {
+    return ParseStatus::Invalid;
+  }
+  std::vector<ApiKeyUsage> parsed;
+  for (JsonVariantConst itemVar : doc.as<JsonArrayConst>()) {
+    JsonObjectConst item = itemVar.as<JsonObjectConst>();
+    if (item.isNull()) {
+      return ParseStatus::Invalid;
+    }
+    uint64_t cost = 0;
+    if (!readUint(item["totalCostMicroCents"], cost)) {
+      return ParseStatus::Invalid;
+    }
+    std::string name;
+    if (!item["name"].isNull() && !readString(item["name"], name)) {
+      return ParseStatus::Invalid;
+    }
+    if (name.empty() && !item["serviceAccountName"].isNull() &&
+        !readString(item["serviceAccountName"], name)) {
+      return ParseStatus::Invalid;
+    }
+    if (name.empty()) {
+      name = "Removed key";
+    }
+    parsed.push_back(ApiKeyUsage(name, cost));
+  }
+  out.swap(parsed);
+  return ParseStatus::Ok;
+}
+
 }  // namespace gobuddy

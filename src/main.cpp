@@ -3,6 +3,7 @@
 
 #include <ctime>
 #include <string>
+#include <vector>
 
 #include <gobuddy/console_state.h>
 #include <gobuddy/format.h>
@@ -27,7 +28,7 @@ constexpr uint32_t kNtpWaitMs = 15000;
 constexpr time_t kMinValidTime = 1700000000;
 constexpr time_t kNtpResyncSec = 6 * 3600;
 
-enum class Page { Go, Billing };
+enum class Page { Go, Billing, ApiKeys };
 
 struct AppState {
   AppConfig cfg;
@@ -49,6 +50,9 @@ struct AppState {
   gobuddy::UsageStats stats;
   bool haveStats = false;
   bool statsTransient = false;
+  std::vector<gobuddy::ApiKeyUsage> apiKeys;
+  bool haveKeys = false;
+  bool keysTransient = false;
   bool consoleAuth = false;
   int consoleAuthCode = 0;
   uint32_t nextConsoleAt = 0;
@@ -112,12 +116,32 @@ BillingView makeBillingView() {
   return view;
 }
 
+KeysView makeKeysView() {
+  KeysView view;
+  if (app.consoleAuth) {
+    view.kind = PageViewKind::AuthError;
+    view.authCode = app.consoleAuthCode;
+    return view;
+  }
+  if (!app.haveKeys) {
+    view.kind = PageViewKind::Message;
+    view.message = app.keysTransient ? "CONSOLE DATA\nUNAVAILABLE" : "FETCHING DATA...";
+    return view;
+  }
+  view.kind = PageViewKind::Data;
+  view.keys = app.apiKeys;
+  view.stale = app.keysTransient;
+  return view;
+}
+
 void renderCurrentPage() {
   const time_t now = std::time(nullptr);
   if (app.page == Page::Go) {
     uiRenderGo(makeGoView(now));
-  } else {
+  } else if (app.page == Page::Billing) {
     uiRenderBilling(makeBillingView());
+  } else {
+    uiRenderKeys(makeKeysView());
   }
 }
 
@@ -218,6 +242,7 @@ void pollConsole(uint32_t ms, time_t now) {
     } else {
       roundTransient = true;
       app.statsTransient = true;
+      app.keysTransient = true;
       Serial.println("[console] identity transient failure");
     }
     if (roundAuth || roundTransient) {
@@ -229,6 +254,7 @@ void pollConsole(uint32_t ms, time_t now) {
   if (!app.haveGo) {
     // The Go monthly meter reset anchors the billing period.
     app.statsTransient = true;
+    app.keysTransient = true;
     app.nextConsoleAt = ms + 5000;
     app.dirty = true;
     return;
@@ -257,6 +283,26 @@ void pollConsole(uint32_t ms, time_t now) {
     app.statsTransient = true;
     roundTransient = true;
     Serial.println("[console] stats transient failure");
+  }
+
+  if (!roundAuth) {
+    std::vector<gobuddy::ApiKeyUsage> freshKeys;
+    const ApiResult keysResult = fetchApiKeyUsage(app.cfg, app.workspaceId, from, to, freshKeys);
+    if (keysResult.status == ApiStatus::Ok) {
+      app.apiKeys.swap(freshKeys);
+      app.haveKeys = true;
+      app.keysTransient = false;
+      Serial.printf("[console] keys ok (%u keys)\n",
+                    static_cast<unsigned>(app.apiKeys.size()));
+    } else if (keysResult.status == ApiStatus::Auth) {
+      roundAuth = true;
+      roundAuthCode = keysResult.code;
+      Serial.printf("[console] keys auth error (%d)\n", keysResult.code);
+    } else {
+      app.keysTransient = true;
+      roundTransient = true;
+      Serial.println("[console] keys transient failure");
+    }
   }
 
   finishConsoleRound(ms, roundAuth, roundAuthCode, roundTransient);
@@ -325,7 +371,13 @@ void loop() {
   if (touchEvent == gobuddy::TouchLogic::Event::OpenSetup) {
     startSetupPortal();
   } else if (touchEvent == gobuddy::TouchLogic::Event::Tap) {
-    app.page = app.page == Page::Go ? Page::Billing : Page::Go;
+    if (app.page == Page::Go) {
+      app.page = Page::Billing;
+    } else if (app.page == Page::Billing) {
+      app.page = Page::ApiKeys;
+    } else {
+      app.page = Page::Go;
+    }
     app.dirty = true;
   }
 
@@ -346,6 +398,7 @@ void loop() {
       app.timeWasOk = false;
       app.goStale = true;
       app.statsTransient = true;
+      app.keysTransient = true;
       app.nextWifiAt = ms + kWifiRetryMs;
       if (!app.haveGo && !app.goAuth) {
         app.goMessage = "WIFI LOST\nHOLD 10S TO SET UP\nRETRYING...";

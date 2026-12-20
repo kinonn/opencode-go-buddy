@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 #include <gobuddy/model.h>
 
@@ -24,7 +25,16 @@ struct BillingView {
   const char* message = "";
 };
 
+struct KeysView {
+  PageViewKind kind = PageViewKind::Message;
+  std::vector<gobuddy::ApiKeyUsage> keys;
+  bool stale = false;
+  int authCode = 0;
+  const char* message = "";
+};
+
 bool uiBegin();
 void uiRenderGo(const GoView& view);
 void uiRenderBilling(const BillingView& view);
+void uiRenderKeys(const KeysView& view);
 void uiShowSetup();

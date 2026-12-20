@@ -4,17 +4,18 @@ A standalone ESP32-C3 desk display for a single OpenCode Go subscriber.
 
 - **Page 1** shows the Go 5-hour, weekly and monthly allowance meters with percent used, reset countdowns and bars.
 - **Page 2** shows current Go billing-period usage: UTC period dates plus **Cost**, exact **Requests**, and **Tokens**.
-- A quick tap on the TTP223 touch sensor flips the pages.
+- **Page 3** shows the share of current-period usage by API key.
+- A quick tap on the TTP223 touch sensor cycles Page 1 → 2 → 3 → 1.
 - No companion app: the ESP32 talks to OpenCode over HTTPS.
 
-| Page 1 (default) | Page 2 |
-|---|---|
-| `GO        RENEW JAN 9` | `DEC 9 - JAN 9` |
-| `5-HOUR   0%     4h49m` + bar | `COST $12.34` |
-| `WEEKLY   2%     1d12h` + bar | `REQUESTS 91` |
-| `MONTHLY  1%    20d17h` + bar | `TOKENS 5.7M` |
+| Page 1 (default) | Page 2 | Page 3 |
+|---|---|---|
+| `GO        RENEW JAN 9` | `DEC 9 - JAN 9` | `Dev Laptop 50%  $5.00` |
+| `5-HOUR   0%     4h49m` + bar | `COST $12.34` | `QA Runner  30%  $3.00` |
+| `WEEKLY   2%     1d12h` + bar | `REQUESTS 91` | `Tablet     15%  $1.50` |
+| `MONTHLY  1%    20d17h` + bar | `TOKENS 5.7M` | `ops: ci ag   1%   $0.50` |
 
-The OLED is 128×64 monochrome with a 5×7 pixel font (21 columns), so both pages are compact adaptations of the wider Console screenshots.
+The OLED is 128×64 monochrome with a 5×7 pixel font (21 columns), so the pages are compact adaptations of the wider Console screenshots.
 
 ## Hardware
 
@@ -149,7 +150,7 @@ Toolchain versions used: PlatformIO Core 6.2.0, `espressif32` 6.11.0 (arduino-es
 
 3. Join the **GoBuddy-Setup** Wi-Fi network from a phone or PC (password `gobuddy-setup`). The captive portal normally opens automatically; otherwise browse to `http://192.168.4.1`.
 4. Enter the 2.4 GHz Wi-Fi SSID and password, the Go API key and the Console personal API key (see [Keys you need](#keys-you-need)). Save; the device reboots and joins Wi-Fi.
-5. Page 1 appears by default. Quick-tap the touch pad to flip to page 2.
+5. Page 1 appears by default. Quick-tap the touch pad to cycle through pages 2 and 3 and back to page 1.
 
 Re-opening setup later: **hold the touch pad for 10 seconds** while the device is running. It disconnects, shows the setup screen and starts the `GoBuddy-Setup` AP again. Blank secret fields keep the previously saved values, so this is also how you rotate keys. The portal times out after 3 minutes and reboots. While the GoBuddy Setup screen is open, release the pad and hold it again for 10 seconds to reboot immediately without waiting for the timeout.
 
@@ -159,7 +160,7 @@ On the AP, keys and the Wi-Fi password are never rendered back into the HTML for
 
 | Gesture | Action |
 |---|---|
-| Press < 1 s, release | Flip page (tap) on release |
+| Press < 1 s, release | Next page on release (1 → 2 → 3 → 1) |
 | Press 1 s to < 10 s | Ignored |
 | Hold 10 s | Open setup portal immediately; releasing does not flip the page |
 | On setup screen: fresh 10 s hold | Reboot immediately (release first if the setup-opening hold is still pressed) |
@@ -189,6 +190,14 @@ Data source: `GET https://opencode.ai/inference/go/v1/usage` with the Go key.
 - Cost and Tokens adapt to 21 columns (money shows `<$0.01` for positive sub-cent amounts; cost falls back from cents to whole dollars to compact).
 - The summary query sets `range=30d`, `from=<UTC date of the period start>`, `to=min(today UTC, reset date − 1 day)`, and `includeLegacyKeys=true`, matching Console's **This period** semantics: whole UTC days, never crossing the reset day, and including legacy-key usage that the public CSV export omits.
 
+### Page 3 — API key usage share
+
+- Up to six rows sorted by Cost descending, matching Console's `/usage/team?range=period&view=keys` table. Each row is `name share% cost` in 21 columns.
+- Key names are truncated to 8 characters; share is the key's cost divided by the sum of all keys' cost for the period, rounded to the nearest percent; cost uses full cents and falls back to whole dollars then compact (`$12.3M`) to fit 7 columns.
+- Zero-cost keys are omitted. If more than six keys have usage, the top five are shown plus an `OTHER` row aggregating the rest. With no positive usage the screen shows `NO API KEY USAGE`.
+- Missing key names fall back to the service-account name, then `Removed key`.
+- Uses the same current Go billing-period dates as page 2 and queries `GET https://opencode.ai/console/api/usage/keys?range=30d&from=<period start>&to=<period end cap>` (workspace-wide, no `userId` or `includeLegacyKeys`, exactly like the Console team keys view).
+
 ### Data sources
 
 | Purpose | Endpoint |
@@ -196,18 +205,19 @@ Data source: `GET https://opencode.ai/inference/go/v1/usage` with the Go key.
 | Go meters and period reset | `GET https://opencode.ai/inference/go/v1/usage` — also supplies `usage.monthly.resetsAt`, which anchors page 2's billing period |
 | Member identity | `GET https://opencode.ai/console/api/v2/me` — must return `credential.kind == "personal_key"`; gives `credential.user.id` and `workspace.id` |
 | Period usage stats | `GET https://opencode.ai/console/api/usage/summary?range=30d&from=YYYY-MM-DD&to=YYYY-MM-DD&userId=<id>&includeLegacyKeys=true` with `x-org-id: workspace.id` |
+| API key usage share | `GET https://opencode.ai/console/api/usage/keys?range=30d&from=YYYY-MM-DD&to=YYYY-MM-DD` with `x-org-id: workspace.id` |
 
-The usage-summary endpoint is internal and undocumented. If it fails, page 2 keeps the last good period and stats (or shows `CONSOLE DATA UNAVAILABLE` before the first success). The probe below is intended to confirm these sources with your keys.
+The usage-summary and usage-keys endpoints are internal and undocumented. If they fail, the affected page keeps its last good data (or shows `CONSOLE DATA UNAVAILABLE` before the first success). The probe below is intended to confirm these sources with your keys.
 
 ### Refresh, errors and staleness
 
-- Go usage polls every 60 s; Console identity (once) and period usage stats poll every 300 s; the billing-period anchor comes from the latest Go usage response. Both poll immediately after boot, after Wi-Fi reconnects, and when the UTC date changes. Countdowns tick locally every minute.
+- Go usage polls every 60 s; Console identity (once), period usage stats and API key share poll every 300 s; the billing-period anchor comes from the latest Go usage response. Both poll immediately after boot, after Wi-Fi reconnects, and when the UTC date changes. Countdowns tick locally every minute.
 - Time syncs with NTP at boot/reconnect, and is resynchronized every 6 h. HTTPS is only attempted once UTC time is valid.
 - **Auth errors (401/403 or a non-personal Console key)** replace only the affected page with `GO KEY ERROR` / `CONSOLE KEY ERROR`, the HTTP code, and `HOLD 10S TO SET UP`. The other page stays usable. Auth retries happen every 300 s; saving keys through the portal reboots the device.
-- **Transient failures** (Wi-Fi loss, DNS/TLS/timeouts, 429/5xx, malformed responses) keep the last good values on the affected page and draw a 3×3 stale marker at the bottom-right. With no data yet, a status message is shown instead (`WIFI LOST ...`, `SYNCING TIME...`, `NO GO DATA YET ...`, `CONSOLE DATA UNAVAILABLE`). Backoff doubles per source up to 30 minutes and resets on success. Invalid bodies never overwrite the last good totals.
+- **Transient failures** (Wi-Fi loss, DNS/TLS/timeouts, 429/5xx, malformed responses) keep the last good values on the affected page and draw a 3×3 stale marker at the bottom-right. With no data yet, a status message is shown instead (`WIFI LOST ...`, `SYNCING TIME...`, `NO GO DATA YET ...`, `CONSOLE DATA UNAVAILABLE`). Backoff doubles per source up to 30 minutes and resets on success. Invalid bodies never overwrite the last good totals. Page 2 stats and page 3 key shares track their transient failures independently, while sharing the Console auth state.
 - An encrypted TLS connection is always used (`WiFiClientSecure` with the GTS Root R4 PEM, redirects never followed because the request is built directly against `opencode.ai`). `setInsecure()` is never used.
 - Each HTTPS request runs under **one 15-second budget** (5 s TCP connect timeout, 10 s TLS handshake timeout, then non-blocking reads against the same deadline for status, headers and body). A stalled connection or body aborts instead of hanging the main loop.
-- Non-2xx response bodies are never read; only the status code is used. JSON bodies are capped (16 KB for Go usage and identity, 32 KB for Console usage summary) and response bodies are bounded by the same deadline.
+- Non-2xx response bodies are never read; only the status code is used. JSON bodies are capped (16 KB for Go usage and identity, 32 KB for Console usage summary and API key list) and response bodies are bounded by the same deadline.
 
 ## Live API probe (run locally)
 
@@ -224,24 +234,25 @@ What to check in its output:
 1. **Go usage** returns HTTP 200 with `rolling`, `weekly`, `monthly` values.
 2. **`/api/v2/me`** returns HTTP 200, `credential.kind = personal_key`, and non-empty `workspace.id` / `user.id`.
 3. **Go billing period and usage summary**: the probe derives the period start as one calendar month before the Go monthly `resetsAt` (same as the device), prints the period timestamps, then calls `/api/usage/summary`. The printed `from..to` dates and `cost`, `requests`, `tokens` should match the device's page 2 and Console's current-period data. The summary includes legacy keys (`includeLegacyKeys=true`), which the device and probe both use. If Tokens differs for the same range, check the five-field token sum in `json_parse.cpp` and `test_parse_usage_summary_json`.
+4. **API key usage share**: `/api/usage/keys` returns HTTP 200 for the same period, and the printed key names, shares and costs match Console's `/usage/team?range=period&view=keys` table and page 3. Shares are rounded percentages of total key cost; zero-cost keys are omitted.
 
 ## Verification status
 
 Automated checks performed in this repo:
 
-- `pio test -e native` (through `tools\test-native.ps1`): 16 tests PASS — UTC parsing/labels/dates/calendar-month math/billing-period query range, countdown/money/compact formats, exact page lines and 21-column edge cases, JSON parsing for Go/identity/usage summary with filters and large unrelated fields, HTTP status/header/chunk parsing, Console auth/backoff state, touch timing, setup form merge/escape.
-- `pio run -e esp32c3`: SUCCESS (arduino-esp32 2.0.17, 320 KB RAM / 4 MB flash target; ~12.7% RAM, ~75.6% of the 1.25 MB app partition).
-- Flashed over USB to the connected ESP32-C3; boot serial log shows `[go] ok`, `[console] identity ok`, `[console] stats ok` (no auth or transient failures).
+- `pio test -e native` (through `tools\test-native.ps1`): 18 tests PASS — UTC parsing/labels/dates/calendar-month math/billing-period query range, countdown/money/compact formats, exact page lines and 21-column edge cases (including API key shares, top-5+OTHER aggregation and empty usage), JSON parsing for Go/identity/usage summary/API key usage with filters and large unrelated fields, HTTP status/header/chunk parsing, Console auth/backoff state, touch timing, setup form merge/escape.
+- `pio run -e esp32c3`: SUCCESS (arduino-esp32 2.0.17, 320 KB RAM / 4 MB flash target; ~12.7% RAM, ~76.9% of the 1.25 MB app partition).
+- Flashed over USB to the connected ESP32-C3; boot serial log shows `[go] ok`, `[console] identity ok`, `[console] stats ok`, `[console] keys ok (4 keys)` (no auth or transient failures).
 
 Pending user-side checks (not run in this environment):
 
 | Check | Status |
 |---|---|
-| Run `tools\probe.ps1` with real keys; confirm derived billing period and that usage-summary totals match Console | Awaiting user run |
-| Flash on hardware (`pio run -e esp32c3 -t upload`) | Done (boot serial shows Go + Console stats ok) |
+| Run `tools\probe.ps1` with real keys; confirm derived billing period, usage-summary totals and API key shares match Console | Awaiting user run |
+| Flash on hardware (`pio run -e esp32c3 -t upload`) | Done (boot serial shows Go + Console stats/keys ok) |
 | Fresh boot shows setup AP/password/URL; blank-key form rejected; saved config reboots into Wi-Fi join | Awaiting hardware |
 | Page 1 values match the Go endpoint for all three windows | Awaiting hardware |
-| Tap flips pages; page 2 billing-period Cost/Requests/Tokens match Console's current-period data | Awaiting hardware |
+| Tap cycles pages; page 2 billing-period Cost/Requests/Tokens and page 3 top API key shares match Console's current-period data | Awaiting hardware |
 | Countdowns tick each minute; bars reflect percent used | Awaiting hardware |
 | Hold 10 s opens setup without toggling; 5 s hold does nothing; fresh 10 s hold on setup reboots immediately; portal times out after 3 min; blank fields keep existing keys | Awaiting hardware |
 | Invalid Console key → `CONSOLE KEY ERROR` on page 2 only; service-account key → `USE PERSONAL KEY`; restoring recovers | Awaiting hardware |
@@ -257,8 +268,9 @@ Pending user-side checks (not run in this environment):
 | Setup AP not visible | Hold the touch pad 10 s; confirm TTP223 VCC/GND and signal on GPIO 7; ensure the sensor is in momentary active-high mode. |
 | Wi-Fi will not connect | ESP32-C3 needs a **2.4 GHz** network; check SSID/password via the 10 s hold portal; move closer to the router. |
 | `GO KEY ERROR 401/403` on page 1 | Go key is invalid/expired, belongs to a workspace without Go, or lacks the `Models` permission `/usage` needs. Verify it with the curl command in [Keys you need](#keys-you-need), then re-enter a valid key through the portal. |
-| `CONSOLE KEY ERROR` on page 2 | Console key invalid/expired or missing Usage: Read. `USE PERSONAL KEY` means a service-account key was used; create a personal key. |
+| `CONSOLE KEY ERROR` on page 2 or 3 | Console key invalid/expired or missing Usage: Read. `USE PERSONAL KEY` means a service-account key was used; create a personal key. |
 | Page 2 Cost/Requests/Tokens differ from Console | Page 2 covers the current Go billing period: whole UTC days from one calendar month before the Go monthly reset through today, capped at the day before the reset, with `includeLegacyKeys=true`. Console's `/usage/me` defaults to **Today** without `?range=`; compare the same dates/period. |
+| Page 3 API key shares differ from Console | Page 3 mirrors `/usage/team?range=period&view=keys`: same current-period dates, workspace-wide keys, cost metric, sorted descending. Zero-cost keys are omitted; beyond six keys only the top five plus `OTHER` are shown, and names are truncated to 8 characters. |
 | Values look frozen with a small dot bottom-right | Stale marker: the last fetch failed transiently (Wi-Fi, DNS, timeout, 429/5xx). The device keeps the last good values and retries with backoff. |
 | A quick tap was ignored | A blocking HTTPS call may have been in progress (up to 15 s timeout, usually ~1 s). Tap again; see Limits. |
 | SuperMini LED glows faintly | On some boards it is tied to GPIO 8 (I²C SDA) and follows bus traffic; cosmetic. |
@@ -268,9 +280,9 @@ Pending user-side checks (not run in this environment):
 - **Plaintext NVS**: keys are stored unencrypted in flash. Physical access to the board can recover them. Use a restricted Console personal key (Usage: Read) and rotate via the setup portal if the device is lost. Flash encryption is not enabled.
 - **10 s hold opens the portal**: anyone with physical access can reconfigure the device. The AP is WPA2-protected with the fixed password shown on the OLED and in this README; it is not a secret from someone holding the device.
 - **Blocking HTTP**: network calls run in the main loop; a tap that happens entirely during a fetch may be missed. Marked with `# ponytail:` in `src/main.cpp`; ISR-captured touch is the upgrade path.
-- **Usage summary every 5 minutes**: uses the Go monthly reset as the billing-period anchor, then fetches the internal Console usage summary endpoint (`/console/api/usage/summary`) with the period dates and `includeLegacyKeys=true`. Console rate limits (300 req/min) are far away.
+- **Usage summary and API keys every 5 minutes**: uses the Go monthly reset as the billing-period anchor, then fetches Console's internal usage summary (`/console/api/usage/summary`, with `includeLegacyKeys=true`) and API key breakdown (`/console/api/usage/keys`) for the same dates. Console rate limits (300 req/min) are far away.
 - **UTC only**: dates, countdowns and billing-period query days are UTC. Local time zones are intentionally not applied.
-- **Usage-summary endpoint may change**: it is internal and undocumented. The UI keeps the last good period and stats with a stale marker, or shows `CONSOLE DATA UNAVAILABLE` before the first success, instead of inventing numbers.
+- **Usage endpoints may change**: usage summary and API key breakdown are internal and undocumented. Each page keeps its last good data with a stale marker, or shows `CONSOLE DATA UNAVAILABLE` before the first success, instead of inventing numbers.
 - **No OTA, battery, LED, audio visualizer, games or clock animations**. Flashing and updates are over USB.
 - **GTS Root R4 trust anchor**: if `opencode.ai` ever moves to another CA, TLS fails closed and the PEM in `src/certs.h` must be updated.
 

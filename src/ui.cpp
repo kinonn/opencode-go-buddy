@@ -193,6 +193,30 @@ void uiRenderBilling(const BillingView& view) {
   endFrame();
 }
 
+void uiRenderKeys(const KeysView& view) {
+  beginFrame();
+  switch (view.kind) {
+    case PageViewKind::Data: {
+      const std::vector<std::string> lines = gobuddy::apiKeyShareLines(view.keys);
+      static const int kYs[] = {0, 10, 20, 30, 40, 50};
+      for (size_t i = 0; i < lines.size() && i < 6; ++i) {
+        drawLeft(lines[i], kYs[i]);
+      }
+      if (view.stale) {
+        drawStaleMarker();
+      }
+      break;
+    }
+    case PageViewKind::AuthError:
+      drawAuthError(false, view.authCode);
+      break;
+    case PageViewKind::Message:
+      drawMessageBlock(view.message);
+      break;
+  }
+  endFrame();
+}
+
 void uiShowSetup() {
   beginFrame();
   std::vector<std::string> lines;

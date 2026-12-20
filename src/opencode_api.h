@@ -21,3 +21,6 @@ ApiResult fetchIdentity(const AppConfig& cfg, std::string& userId, std::string& 
 ApiResult fetchPeriodStats(const AppConfig& cfg, const std::string& workspaceId,
                            const std::string& userId, const std::string& fromDate,
                            const std::string& toDate, gobuddy::UsageStats& out);
+ApiResult fetchApiKeyUsage(const AppConfig& cfg, const std::string& workspaceId,
+                           const std::string& fromDate, const std::string& toDate,
+                           std::vector<gobuddy::ApiKeyUsage>& out);

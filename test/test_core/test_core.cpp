@@ -151,6 +151,87 @@ void test_billing_lines() {
   assertLine("TOKENS 5.7M", lines[3]);
 }
 
+void test_api_key_share_lines() {
+  std::vector<ApiKeyUsage> keys;
+  keys.push_back(ApiKeyUsage("ops: ci agent", 50000000));
+  keys.push_back(ApiKeyUsage("QA Runner", 300000000));
+  keys.push_back(ApiKeyUsage("Tablet", 150000000));
+  keys.push_back(ApiKeyUsage("Dev Laptop", 500000000));
+  keys.push_back(ApiKeyUsage("Idle", 0));
+  const std::vector<std::string> lines = apiKeyShareLines(keys);
+  TEST_ASSERT_EQUAL_UINT(4, lines.size());
+  assertLine("Dev Laptop 50%  $5.00", lines[0]);
+  assertLine("QA Runner  30%  $3.00", lines[1]);
+  assertLine("Tablet     15%  $1.50", lines[2]);
+  assertLine("ops: ci ag   1%   $0.50", lines[3]);
+
+  std::vector<ApiKeyUsage> many;
+  many.push_back(ApiKeyUsage("A", 4000000000ULL));
+  many.push_back(ApiKeyUsage("B", 2000000000ULL));
+  many.push_back(ApiKeyUsage("C", 1000000000ULL));
+  many.push_back(ApiKeyUsage("D", 800000000ULL));
+  many.push_back(ApiKeyUsage("E", 500000000ULL));
+  many.push_back(ApiKeyUsage("F", 400000000ULL));
+  many.push_back(ApiKeyUsage("G", 300000000ULL));
+  const std::vector<std::string> top = apiKeyShareLines(many);
+  TEST_ASSERT_EQUAL_UINT(6, top.size());
+  assertLine("A         44%  $40.00", top[0]);
+  assertLine("B         22%  $20.00", top[1]);
+  assertLine("C         11%  $10.00", top[2]);
+  assertLine("D          9%   $8.00", top[3]);
+  assertLine("E          6%   $5.00", top[4]);
+  assertLine("OTHER      8%   $7.00", top[5]);
+
+  std::vector<ApiKeyUsage> huge;
+  huge.push_back(ApiKeyUsage("Very long api key name", 1234567800000000ULL));
+  const std::vector<std::string> big = apiKeyShareLines(huge);
+  TEST_ASSERT_EQUAL_UINT(1, big.size());
+  assertLine("Very lon 100%  $12.3M", big[0]);
+
+  std::vector<ApiKeyUsage> none;
+  const std::vector<std::string> empty = apiKeyShareLines(none);
+  TEST_ASSERT_EQUAL_UINT(1, empty.size());
+  assertLine("NO API KEY USAGE", empty[0]);
+  none.push_back(ApiKeyUsage("Idle", 0));
+  const std::vector<std::string> zero = apiKeyShareLines(none);
+  TEST_ASSERT_EQUAL_UINT(1, zero.size());
+  assertLine("NO API KEY USAGE", zero[0]);
+}
+
+void test_parse_api_key_usage_json() {
+  const char* json =
+      "[{\"keyId\":\"key_1\",\"name\":\"Dev Laptop\",\"serviceAccountName\":\"team: coding agents\","
+      "\"totalRequests\":10,\"totalTokens\":20,\"totalCostMicroCents\":500000000},"
+      "{\"keyId\":\"key_2\",\"name\":null,\"serviceAccountName\":\"ops: ci agent\","
+      "\"totalCostMicroCents\":\"50000000\"},"
+      "{\"keyId\":\"key_3\",\"name\":\"\",\"serviceAccountName\":null,\"totalCostMicroCents\":0}]";
+  std::vector<ApiKeyUsage> keys;
+  TEST_ASSERT_TRUE(parseApiKeyUsageJson(json, keys) == ParseStatus::Ok);
+  TEST_ASSERT_EQUAL_UINT(3, keys.size());
+  TEST_ASSERT_EQUAL_STRING("Dev Laptop", keys[0].name.c_str());
+  TEST_ASSERT_EQUAL_UINT64(500000000, keys[0].costMicroCents);
+  TEST_ASSERT_EQUAL_STRING("ops: ci agent", keys[1].name.c_str());
+  TEST_ASSERT_EQUAL_UINT64(50000000, keys[1].costMicroCents);
+  TEST_ASSERT_EQUAL_STRING("Removed key", keys[2].name.c_str());
+  TEST_ASSERT_EQUAL_UINT64(0, keys[2].costMicroCents);
+
+  TEST_ASSERT_TRUE(parseApiKeyUsageJson("[]", keys) == ParseStatus::Ok);
+  TEST_ASSERT_EQUAL_UINT(0, keys.size());
+
+  const char* valid =
+      "[{\"keyId\":\"key_1\",\"name\":\"Dev Laptop\",\"totalCostMicroCents\":500000000}]";
+  TEST_ASSERT_TRUE(parseApiKeyUsageJson(valid, keys) == ParseStatus::Ok);
+  const std::vector<ApiKeyUsage> before = keys;
+  TEST_ASSERT_TRUE(parseApiKeyUsageJson("{}", keys) == ParseStatus::Invalid);
+  TEST_ASSERT_TRUE(parseApiKeyUsageJson("[{\"name\":\"x\"}]", keys) == ParseStatus::Invalid);
+  TEST_ASSERT_TRUE(parseApiKeyUsageJson(
+      "[{\"name\":\"x\",\"totalCostMicroCents\":\"bad\"}]", keys) == ParseStatus::Invalid);
+  TEST_ASSERT_TRUE(parseApiKeyUsageJson("nope", keys) == ParseStatus::Invalid);
+  TEST_ASSERT_EQUAL_UINT(before.size(), keys.size());
+  TEST_ASSERT_EQUAL_STRING(before[0].name.c_str(), keys[0].name.c_str());
+  TEST_ASSERT_EQUAL_UINT64(before[0].costMicroCents, keys[0].costMicroCents);
+}
+
 void test_lines_fit_edges() {
   const int64_t now = 1797681600;
   GoUsage u;
@@ -470,9 +551,11 @@ int main(int, char**) {
   RUN_TEST(test_scalar_formats);
   RUN_TEST(test_go_lines);
   RUN_TEST(test_billing_lines);
+  RUN_TEST(test_api_key_share_lines);
   RUN_TEST(test_lines_fit_edges);
   RUN_TEST(test_parse_go_usage_json);
   RUN_TEST(test_parse_usage_summary_json);
+  RUN_TEST(test_parse_api_key_usage_json);
   RUN_TEST(test_parse_identity_json);
   RUN_TEST(test_json_parsers_with_large_unrelated_fields);
   RUN_TEST(test_touch_logic);

@@ -138,3 +138,51 @@ if ([string]::IsNullOrEmpty($userId) -or $null -eq $goResetAt) {
         }
     }
 }
+
+Write-Host ''
+Write-Host '== [4] API key usage share (current period) =='
+if ([string]::IsNullOrEmpty($userId) -or $null -eq $goResetAt) {
+    Write-Host 'Skipped (need /api/v2/me user id and Go monthly resetsAt).'
+} else {
+    $now = [DateTime]::UtcNow
+    $periodStart = $goResetAt.AddMonths(-1)
+    $from = $periodStart.ToString('yyyy-MM-dd')
+    $resetDay = $goResetAt.AddDays(-1).ToString('yyyy-MM-dd')
+    $todayDate = $now.ToString('yyyy-MM-dd')
+    if ($todayDate -lt $resetDay) { $to = $todayDate } else { $to = $resetDay }
+    $sumHeaders = @{ Authorization = "Bearer $consoleKey" }
+    if (-not [string]::IsNullOrEmpty($workspaceId)) { $sumHeaders['x-org-id'] = $workspaceId }
+    $url = "https://opencode.ai/console/api/usage/keys?range=30d&from=$from&to=$to"
+    $kr = Invoke-Capture -Uri $url -Headers $sumHeaders
+    Write-Host ("usage/keys HTTP " + $kr.Status)
+    if ($kr.Status -eq 200) {
+        try {
+            $parsed = (Body-Text $kr.Body) | ConvertFrom-Json
+            $items = @()
+            if ($null -ne $parsed) { $items = @($parsed) }
+            $total = 0.0
+            foreach ($item in $items) {
+                if ($null -ne $item.totalCostMicroCents) { $total += [double]$item.totalCostMicroCents }
+            }
+            $sorted = @($items | Where-Object { $null -ne $_.totalCostMicroCents -and [double]$_.totalCostMicroCents -gt 0 } |
+                Sort-Object @{Expression = { [double]$_.totalCostMicroCents }; Descending = $true })
+            if ($sorted.Count -eq 0) {
+                Write-Host '  no positive key cost for this period'
+            }
+            foreach ($item in $sorted) {
+                $name = [string]$item.name
+                if ([string]::IsNullOrWhiteSpace($name)) { $name = [string]$item.serviceAccountName }
+                if ([string]::IsNullOrWhiteSpace($name)) { $name = 'Removed key' }
+                $costMicro = [double]$item.totalCostMicroCents
+                $cost = $costMicro / 100000000.0
+                $pct = 0
+                if ($total -gt 0) {
+                    $pct = [int][math]::Round($costMicro * 100.0 / $total, 0, [MidpointRounding]::AwayFromZero)
+                }
+                Write-Host ("  {0}: {1}% cost=`${2:F2}" -f $name, $pct, $cost)
+            }
+        } catch {
+            Write-Host ("  keys parse error: " + $_.Exception.Message)
+        }
+    }
+}
