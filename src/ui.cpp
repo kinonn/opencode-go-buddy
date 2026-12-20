@@ -2,6 +2,7 @@
 
 #include <Adafruit_SSD1306.h>
 #include <Arduino.h>
+#include <BoopFace.h>
 #include <Wire.h>
 
 #include <algorithm>
@@ -17,8 +18,20 @@ namespace {
 constexpr uint8_t kOledAddress = 0x3C;
 constexpr int kCharWidth = 6;
 constexpr int kTopMargin = 4;
+constexpr uint16_t kEyesWidth = 128;
+constexpr uint16_t kEyesHeight = 64;
+constexpr uint8_t kEyesMaxFps = 25;
 
 Adafruit_SSD1306 display(128, 64, &Wire, -1);
+boopface::Eyes eyes;
+uint8_t eyesBuffer[((kEyesWidth + 7) / 8) * kEyesHeight];
+bool eyesReady = false;
+
+void drawEyesFrame() {
+  display.clearDisplay();
+  display.drawBitmap(0, 0, eyes.data(), eyes.width(), eyes.height(), SSD1306_WHITE);
+  display.display();
+}
 
 int clampPercent(const gobuddy::GoMeter& meter) {
   if (meter.limited) {
@@ -230,4 +243,30 @@ void uiShowSetup() {
   lines.push_back("192.168.4.1");
   drawCenteredBlock(lines, 8, 12);
   endFrame();
+}
+
+bool uiEnterEyes(uint32_t nowMs) {
+  boopface::EyesConfig config;
+  config.width = kEyesWidth;
+  config.height = kEyesHeight;
+  config.maxFps = kEyesMaxFps;
+  if (!eyes.begin(config, eyesBuffer, sizeof eyesBuffer, nowMs)) {
+    eyesReady = false;
+    return false;
+  }
+  eyes.play(boopface::Action::Idle, nowMs);
+  eyesReady = true;
+  if (eyes.update(nowMs)) {
+    drawEyesFrame();
+  }
+  return true;
+}
+
+void uiRenderEyes(uint32_t nowMs) {
+  if (!eyesReady) {
+    return;
+  }
+  if (eyes.update(nowMs)) {
+    drawEyesFrame();
+  }
 }

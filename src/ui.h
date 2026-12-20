@@ -39,3 +39,5 @@ void uiRenderGo(const GoView& view);
 void uiRenderBilling(const BillingView& view);
 void uiRenderKeys(const KeysView& view);
 void uiShowSetup();
+bool uiEnterEyes(uint32_t nowMs);
+void uiRenderEyes(uint32_t nowMs);

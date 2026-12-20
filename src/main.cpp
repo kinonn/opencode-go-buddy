@@ -62,6 +62,7 @@ struct AppState {
   uint32_t nextNtpAt = 0;
   time_t lastNtpSyncAt = 0;
   time_t lastMinuteKey = -1;
+  bool screenSaver = false;
   const char* goMessage = "CONNECTING WIFI...";
   bool dirty = true;
 };
@@ -170,6 +171,28 @@ void renderCurrentPage() {
   }
 }
 
+void exitScreenSaver(const char* reason) {
+  if (!app.screenSaver) {
+    return;
+  }
+  app.screenSaver = false;
+  app.dirty = true;
+  Serial.printf("[screensaver] exit (%s)\n", reason);
+}
+
+void enterScreenSaver(uint32_t ms) {
+  if (app.screenSaver) {
+    return;
+  }
+  if (!uiEnterEyes(ms)) {
+    Serial.println("[screensaver] enter failed");
+    return;
+  }
+  app.screenSaver = true;
+  app.dirty = false;
+  Serial.println("[screensaver] enter");
+}
+
 void startSetupPortal() {
   Serial.println("[setup] opening configuration portal");
   uiShowSetup();
@@ -274,6 +297,7 @@ void applyAvailabilityPayload(const uint8_t* payload, unsigned int length) {
 }
 
 void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
+  exitScreenSaver("mqtt");
   if (app.stateTopic == topic) {
     applyStatePayload(payload, length);
   } else if (app.statusTopic == topic) {
@@ -371,26 +395,33 @@ void loop() {
   const time_t now = std::time(nullptr);
   const bool timeOk = now >= kMinValidTime;
 
-  // Touch: OpenSetup starts the portal immediately; a quick tap flips the page.
+  // Touch: OpenSetup starts the portal immediately; a 2 s hold enters the
+  // screen saver; a quick tap exits it or flips the page.
   const gobuddy::TouchLogic::Event touchEvent = touchPoll(ms);
   if (touchEvent == gobuddy::TouchLogic::Event::OpenSetup) {
     startSetupPortal();
+  } else if (touchEvent == gobuddy::TouchLogic::Event::ScreenSaver) {
+    enterScreenSaver(ms);
   } else if (touchEvent == gobuddy::TouchLogic::Event::Tap) {
-    if (app.page == Page::Go) {
-      app.page = Page::Billing;
-    } else if (app.page == Page::Billing) {
-      app.page = Page::ApiKeys;
-      app.keyPage = 0;
+    if (app.screenSaver) {
+      exitScreenSaver("tap");
     } else {
-      const size_t pages = gobuddy::apiKeyPageCount(app.apiKeys);
-      if (app.keyPage + 1 < pages) {
-        ++app.keyPage;
-      } else {
+      if (app.page == Page::Go) {
+        app.page = Page::Billing;
+      } else if (app.page == Page::Billing) {
+        app.page = Page::ApiKeys;
         app.keyPage = 0;
-        app.page = Page::Go;
+      } else {
+        const size_t pages = gobuddy::apiKeyPageCount(app.apiKeys);
+        if (app.keyPage + 1 < pages) {
+          ++app.keyPage;
+        } else {
+          app.keyPage = 0;
+          app.page = Page::Go;
+        }
       }
+      app.dirty = true;
     }
-    app.dirty = true;
   }
 
   const bool wifiUp = WiFi.status() == WL_CONNECTED;
@@ -473,12 +504,16 @@ void loop() {
     }
   }
 
-  const time_t renderNow = std::time(nullptr);
-  const bool renderTimeOk = renderNow >= kMinValidTime;
-  const time_t minuteKey = renderTimeOk ? renderNow / 60 : -1;
-  if (app.dirty || minuteKey != app.lastMinuteKey) {
-    renderCurrentPage();
-    app.lastMinuteKey = minuteKey;
-    app.dirty = false;
+  if (app.screenSaver) {
+    uiRenderEyes(ms);
+  } else {
+    const time_t renderNow = std::time(nullptr);
+    const bool renderTimeOk = renderNow >= kMinValidTime;
+    const time_t minuteKey = renderTimeOk ? renderNow / 60 : -1;
+    if (app.dirty || minuteKey != app.lastMinuteKey) {
+      renderCurrentPage();
+      app.lastMinuteKey = minuteKey;
+      app.dirty = false;
+    }
   }
 }
