@@ -1,0 +1,29 @@
+services:
+  opencode-go-buddy:
+    build: .
+    image: opencode-go-buddy-backend:latest
+    container_name: opencode-go-buddy
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      GO_KEY: ${GO_KEY:?GO_KEY must be set in backend/.env}
+      CONSOLE_KEY: ${CONSOLE_KEY:?CONSOLE_KEY must be set in backend/.env}
+      MQTT_URL: ${MQTT_URL:?MQTT_URL must be set in backend/.env}
+      MQTT_BASE_TOPIC: ${MQTT_BASE_TOPIC:-opencode-go-buddy}
+      MQTT_DISCOVERY_PREFIX: ${MQTT_DISCOVERY_PREFIX:-homeassistant}
+      MQTT_CLIENT_ID: ${MQTT_CLIENT_ID:-opencode-go-buddy-backend}
+      MQTT_NODE_ID: ${MQTT_NODE_ID:-opencode_go_buddy}
+      DEVICE_NAME: ${DEVICE_NAME:-OpenCode Go Buddy}
+      LISTEN_ADDR: ${LISTEN_ADDR:-:8080}
+      GO_POLL_INTERVAL: ${GO_POLL_INTERVAL:-60s}
+      CONSOLE_POLL_INTERVAL: ${CONSOLE_POLL_INTERVAL:-300s}
+      PAUSE_START: ${PAUSE_START:-00:00}
+      PAUSE_END: ${PAUSE_END:-09:00}
+      TZ: ${TZ:-UTC}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s

@@ -1,15 +1,17 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 struct AppConfig {
   std::string ssid;
   std::string wifiPass;
-  std::string goKey;
-  std::string consoleKey;
+  std::string mqttHost;
+  uint16_t mqttPort = 1883;
+  std::string mqttBaseTopic = "opencode-go-buddy";
 
   bool complete() const {
-    return !ssid.empty() && !goKey.empty() && !consoleKey.empty();
+    return !ssid.empty() && !mqttHost.empty() && mqttPort > 0 && !mqttBaseTopic.empty();
   }
 };
 

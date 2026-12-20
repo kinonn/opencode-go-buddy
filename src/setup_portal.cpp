@@ -5,6 +5,8 @@
 #include <WebServer.h>
 #include <WiFi.h>
 
+#include <string>
+
 #include <gobuddy/setup_form.h>
 
 #include "app_config.h"
@@ -29,14 +31,22 @@ String errorMessage(gobuddy::SetupFormError error) {
       return "Wi-Fi SSID must be 32 characters or fewer.";
     case gobuddy::SetupFormError::PasswordTooLong:
       return "Wi-Fi password must be 64 characters or fewer.";
-    case gobuddy::SetupFormError::KeyTooLong:
-      return "API keys must be 256 characters or fewer.";
     case gobuddy::SetupFormError::ControlChar:
       return "Fields cannot contain control characters.";
-    case gobuddy::SetupFormError::MissingGoKey:
-      return "Go API key is required on first setup.";
-    case gobuddy::SetupFormError::MissingConsoleKey:
-      return "Console personal API key is required on first setup.";
+    case gobuddy::SetupFormError::MqttHostRequired:
+      return "MQTT broker host is required.";
+    case gobuddy::SetupFormError::MqttHostTooLong:
+      return "MQTT broker host must be 253 characters or fewer.";
+    case gobuddy::SetupFormError::MqttHostInvalid:
+      return "MQTT broker host can contain only letters, numbers, dots, hyphens and underscores.";
+    case gobuddy::SetupFormError::MqttPortInvalid:
+      return "MQTT broker port must be a number from 1 to 65535.";
+    case gobuddy::SetupFormError::TopicRequired:
+      return "MQTT topic prefix is required.";
+    case gobuddy::SetupFormError::TopicTooLong:
+      return "MQTT topic prefix must be 128 characters or fewer.";
+    case gobuddy::SetupFormError::TopicInvalid:
+      return "MQTT topic prefix can contain only letters, numbers, dots, underscores, hyphens and slashes.";
     case gobuddy::SetupFormError::None:
       break;
   }
@@ -45,7 +55,7 @@ String errorMessage(gobuddy::SetupFormError error) {
 
 String formPage(const AppConfig& current, const String& message) {
   String html;
-  html.reserve(2048);
+  html.reserve(2600);
   html += "<!doctype html><html><head><meta charset=\"utf-8\">";
   html += "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">";
   html += "<title>GoBuddy Setup</title><style>";
@@ -64,14 +74,14 @@ String formPage(const AppConfig& current, const String& message) {
   html += "<label>Wi-Fi password<input name=\"wpass\" type=\"password\" maxlength=\"64\" autocomplete=\"off\" placeholder=\"";
   html += current.wifiPass.empty() ? "Blank for an open network" : "Leave blank to keep current password";
   html += "\"></label>";
-  html += "<label>Go API key<input name=\"gokey\" type=\"password\" maxlength=\"256\" autocomplete=\"off\" placeholder=\"";
-  html += current.goKey.empty() ? "Required" : "Leave blank to keep current key";
-  html += "\"></label>";
-  html += "<label>Console personal API key<input name=\"ckey\" type=\"password\" maxlength=\"256\" autocomplete=\"off\" placeholder=\"";
-  html += current.consoleKey.empty() ? "Required" : "Leave blank to keep current key";
-  html += "\"></label>";
+  html += "<label>MQTT broker host<input name=\"mhost\" maxlength=\"253\" required placeholder=\"mqtt.local\" value=\"" +
+          escapeHtml(current.mqttHost) + "\"></label>";
+  html += "<label>MQTT broker port<input name=\"mport\" type=\"number\" min=\"1\" max=\"65535\" required value=\"" +
+          String(static_cast<unsigned int>(current.mqttPort)) + "\"></label>";
+  html += "<label>MQTT topic prefix<input name=\"mtopic\" maxlength=\"128\" required placeholder=\"opencode-go-buddy\" value=\"" +
+          escapeHtml(current.mqttBaseTopic) + "\"></label>";
   html += "<button type=\"submit\">Save and reboot</button></form>";
-  html += "<p class=\"hint\">Console key permissions: Custom, Usage: Read, Spend limits: Read. Never paste keys anywhere else.</p>";
+  html += "<p class=\"hint\">Plain MQTT on port 1883, no username or password. The topic prefix must match the backend's MQTT_BASE_TOPIC. OpenCode API keys are configured in the backend container, not on this device.</p>";
   html += "</body></html>";
   return html;
 }
@@ -81,6 +91,14 @@ String savedPage() {
                 "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
                 "<title>GoBuddy Setup</title></head><body>"
                 "<h1>Saved</h1><p>Rebooting... You can close this page.</p></body></html>");
+}
+
+uint16_t parsePort(const std::string& text) {
+  unsigned long value = 0;
+  for (size_t i = 0; i < text.size(); ++i) {
+    value = value * 10UL + static_cast<unsigned long>(text[i] - '0');
+  }
+  return static_cast<uint16_t>(value);
 }
 
 }  // namespace
@@ -104,15 +122,17 @@ void runSetupPortal(const AppConfig& current) {
       server.send(409, "text/html", savedPage());
       return;
     }
-    if (!server.hasArg("ssid") || !server.hasArg("wpass") ||
-        !server.hasArg("gokey") || !server.hasArg("ckey")) {
+    if (!server.hasArg("ssid") || !server.hasArg("wpass") || !server.hasArg("mhost") ||
+        !server.hasArg("mport") || !server.hasArg("mtopic")) {
       server.send(400, "text/html", formPage(current, "Missing form fields."));
       return;
     }
 
-    const gobuddy::SetupFormValues cur(current.ssid, current.wifiPass, current.goKey, current.consoleKey);
+    const gobuddy::SetupFormValues cur(current.ssid, current.wifiPass, current.mqttHost,
+                                       std::to_string(current.mqttPort), current.mqttBaseTopic);
     const gobuddy::SetupFormValues submitted(server.arg("ssid").c_str(), server.arg("wpass").c_str(),
-                                             server.arg("gokey").c_str(), server.arg("ckey").c_str());
+                                             server.arg("mhost").c_str(), server.arg("mport").c_str(),
+                                             server.arg("mtopic").c_str());
     gobuddy::SetupFormValues merged;
     const gobuddy::SetupFormError error = gobuddy::mergeSetupForm(cur, submitted, merged);
     if (error != gobuddy::SetupFormError::None) {
@@ -123,8 +143,9 @@ void runSetupPortal(const AppConfig& current) {
     AppConfig next;
     next.ssid = merged.ssid;
     next.wifiPass = merged.wifiPass;
-    next.goKey = merged.goKey;
-    next.consoleKey = merged.consoleKey;
+    next.mqttHost = merged.mqttHost;
+    next.mqttPort = parsePort(merged.mqttPort);
+    next.mqttBaseTopic = merged.mqttBaseTopic;
     if (!config_store::save(next)) {
       server.send(500, "text/html", formPage(current, "Could not save configuration."));
       return;

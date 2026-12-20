@@ -1,8 +1,6 @@
 // test/test_core/test_core.cpp
 #include <unity.h>
-#include <gobuddy/console_state.h>
 #include <gobuddy/format.h>
-#include <gobuddy/http_wire.h>
 #include <gobuddy/json_parse.h>
 #include <gobuddy/setup_form.h>
 #include <gobuddy/time_util.h>
@@ -28,67 +26,11 @@ void test_iso8601_utc() {
 }
 
 void test_utc_labels() {
-  char day[8]; char date[11];
+  char day[8];
   formatMonthDay(1799452800, day, sizeof day);   // 2027-01-09T00:00:00Z
   TEST_ASSERT_EQUAL_STRING("JAN 9", day);
   formatMonthDay(1798761600, day, sizeof day);   // 2027-01-01T00:00:00Z
   TEST_ASSERT_EQUAL_STRING("JAN 1", day);
-  formatUtcDate(1797681600, date);               // 2026-12-19T12:00:00Z
-  TEST_ASSERT_EQUAL_STRING("2026-12-19", date);
-  formatUtcDate(1798761600, date);               // 2027-01-01T00:00:00Z
-  TEST_ASSERT_EQUAL_STRING("2027-01-01", date);
-  TEST_ASSERT_EQUAL_INT64(0, utcDayNumber(1797724799) - utcDayNumber(1797638400));
-  TEST_ASSERT_EQUAL_INT64(1, utcDayNumber(1797724800) - utcDayNumber(1797638400));
-}
-
-void test_one_month_before_utc() {
-  int64_t reset = 0, expected = 0;
-  TEST_ASSERT_TRUE(parseIso8601Utc("2027-01-09T00:00:00Z", reset));
-  TEST_ASSERT_TRUE(parseIso8601Utc("2026-12-09T00:00:00Z", expected));
-  TEST_ASSERT_EQUAL_INT64(expected, oneMonthBeforeUtc(reset));
-
-  TEST_ASSERT_TRUE(parseIso8601Utc("2027-03-31T23:59:59Z", reset));
-  TEST_ASSERT_TRUE(parseIso8601Utc("2027-02-28T23:59:59Z", expected));
-  TEST_ASSERT_EQUAL_INT64(expected, oneMonthBeforeUtc(reset));
-
-  TEST_ASSERT_TRUE(parseIso8601Utc("2027-01-31T00:00:00Z", reset));
-  TEST_ASSERT_TRUE(parseIso8601Utc("2026-12-31T00:00:00Z", expected));
-  TEST_ASSERT_EQUAL_INT64(expected, oneMonthBeforeUtc(reset));
-
-  TEST_ASSERT_TRUE(parseIso8601Utc("2028-03-31T12:00:00Z", reset));
-  TEST_ASSERT_TRUE(parseIso8601Utc("2028-02-29T12:00:00Z", expected));
-  TEST_ASSERT_EQUAL_INT64(expected, oneMonthBeforeUtc(reset));
-
-  TEST_ASSERT_TRUE(parseIso8601Utc("2027-05-31T12:00:00Z", reset));
-  TEST_ASSERT_TRUE(parseIso8601Utc("2027-04-30T12:00:00Z", expected));
-  TEST_ASSERT_EQUAL_INT64(expected, oneMonthBeforeUtc(reset));
-}
-
-void test_period_summary_dates() {
-  int64_t start = 0, reset = 0, now = 0;
-  TEST_ASSERT_TRUE(parseIso8601Utc("2026-12-09T00:00:00Z", start));
-  TEST_ASSERT_TRUE(parseIso8601Utc("2027-01-09T00:00:00Z", reset));
-  char from[11], to[11];
-
-  TEST_ASSERT_TRUE(parseIso8601Utc("2026-12-19T12:00:00Z", now));
-  periodSummaryDates(start, reset, now, from, to);
-  TEST_ASSERT_EQUAL_STRING("2026-12-09", from);
-  TEST_ASSERT_EQUAL_STRING("2026-12-19", to);
-
-  TEST_ASSERT_TRUE(parseIso8601Utc("2027-01-09T05:00:00Z", now));
-  periodSummaryDates(start, reset, now, from, to);
-  TEST_ASSERT_EQUAL_STRING("2026-12-09", from);
-  TEST_ASSERT_EQUAL_STRING("2027-01-08", to);
-
-  TEST_ASSERT_TRUE(parseIso8601Utc("2027-01-10T00:00:00Z", now));
-  periodSummaryDates(start, reset, now, from, to);
-  TEST_ASSERT_EQUAL_STRING("2026-12-09", from);
-  TEST_ASSERT_EQUAL_STRING("2027-01-08", to);
-
-  TEST_ASSERT_TRUE(parseIso8601Utc("2027-01-09T00:00:00Z", reset));
-  TEST_ASSERT_TRUE(parseIso8601Utc("2027-01-08T23:59:59Z", now));
-  periodSummaryDates(start, reset, now, from, to);
-  TEST_ASSERT_EQUAL_STRING("2027-01-08", to);
 }
 
 static void assertLine(const std::string& expected, const std::string& actual) {
@@ -219,40 +161,6 @@ void test_api_key_share_lines() {
   assertLine("NO API KEY USAGE", zero[0]);
 }
 
-void test_parse_api_key_usage_json() {
-  const char* json =
-      "[{\"keyId\":\"key_1\",\"name\":\"Dev Laptop\",\"serviceAccountName\":\"team: coding agents\","
-      "\"totalRequests\":10,\"totalTokens\":20,\"totalCostMicroCents\":500000000},"
-      "{\"keyId\":\"key_2\",\"name\":null,\"serviceAccountName\":\"ops: ci agent\","
-      "\"totalCostMicroCents\":\"50000000\"},"
-      "{\"keyId\":\"key_3\",\"name\":\"\",\"serviceAccountName\":null,\"totalCostMicroCents\":0}]";
-  std::vector<ApiKeyUsage> keys;
-  TEST_ASSERT_TRUE(parseApiKeyUsageJson(json, keys) == ParseStatus::Ok);
-  TEST_ASSERT_EQUAL_UINT(3, keys.size());
-  TEST_ASSERT_EQUAL_STRING("Dev Laptop", keys[0].name.c_str());
-  TEST_ASSERT_EQUAL_UINT64(500000000, keys[0].costMicroCents);
-  TEST_ASSERT_EQUAL_STRING("ops: ci agent", keys[1].name.c_str());
-  TEST_ASSERT_EQUAL_UINT64(50000000, keys[1].costMicroCents);
-  TEST_ASSERT_EQUAL_STRING("Removed key", keys[2].name.c_str());
-  TEST_ASSERT_EQUAL_UINT64(0, keys[2].costMicroCents);
-
-  TEST_ASSERT_TRUE(parseApiKeyUsageJson("[]", keys) == ParseStatus::Ok);
-  TEST_ASSERT_EQUAL_UINT(0, keys.size());
-
-  const char* valid =
-      "[{\"keyId\":\"key_1\",\"name\":\"Dev Laptop\",\"totalCostMicroCents\":500000000}]";
-  TEST_ASSERT_TRUE(parseApiKeyUsageJson(valid, keys) == ParseStatus::Ok);
-  const std::vector<ApiKeyUsage> before = keys;
-  TEST_ASSERT_TRUE(parseApiKeyUsageJson("{}", keys) == ParseStatus::Invalid);
-  TEST_ASSERT_TRUE(parseApiKeyUsageJson("[{\"name\":\"x\"}]", keys) == ParseStatus::Invalid);
-  TEST_ASSERT_TRUE(parseApiKeyUsageJson(
-      "[{\"name\":\"x\",\"totalCostMicroCents\":\"bad\"}]", keys) == ParseStatus::Invalid);
-  TEST_ASSERT_TRUE(parseApiKeyUsageJson("nope", keys) == ParseStatus::Invalid);
-  TEST_ASSERT_EQUAL_UINT(before.size(), keys.size());
-  TEST_ASSERT_EQUAL_STRING(before[0].name.c_str(), keys[0].name.c_str());
-  TEST_ASSERT_EQUAL_UINT64(before[0].costMicroCents, keys[0].costMicroCents);
-}
-
 void test_lines_fit_edges() {
   const int64_t now = 1797681600;
   GoUsage u;
@@ -298,110 +206,127 @@ void test_lines_fit_edges() {
   }
 }
 
-void test_parse_go_usage_json() {
-  const char* ok =
-      "{\"usage\":{"
-      "\"rolling\":{\"status\":\"ok\",\"percent\":0,\"resetsAt\":\"2026-12-19T12:00:00.000Z\"},"
-      "\"weekly\":{\"status\":\"rate-limited\",\"percent\":37,\"resetsAt\":\"2026-12-21T00:00:00Z\"},"
-      "\"monthly\":{\"status\":\"weird\",\"percent\":150,\"resetsAt\":\"2027-01-09T00:00:00Z\"}}}";
-  GoUsage u;
-  TEST_ASSERT_TRUE(parseGoUsageJson(ok, u));
-  TEST_ASSERT_EQUAL_INT(0, u.rolling.percent);
-  TEST_ASSERT_FALSE(u.rolling.limited);
-  TEST_ASSERT_EQUAL_INT64(1797681600, u.rolling.resetsAt);
-  TEST_ASSERT_TRUE(u.weekly.limited);
-  TEST_ASSERT_EQUAL_INT(100, u.weekly.percent);
-  TEST_ASSERT_FALSE(u.monthly.limited);
-  TEST_ASSERT_EQUAL_INT(100, u.monthly.percent);
-  TEST_ASSERT_EQUAL_INT64(1799452800, u.monthly.resetsAt);
-
-  const GoUsage before = u;
-  const char* missing = "{\"usage\":{\"rolling\":{\"status\":\"ok\",\"percent\":5,\"resetsAt\":\"2026-12-19T12:00:00Z\"}}}";
-  TEST_ASSERT_FALSE(parseGoUsageJson(missing, u));
-  TEST_ASSERT_EQUAL_INT(before.monthly.percent, u.monthly.percent);
-  TEST_ASSERT_FALSE(parseGoUsageJson("not json", u));
-  TEST_ASSERT_FALSE(parseGoUsageJson("{\"usage\":[]}", u));
-}
-
-void test_parse_usage_summary_json() {
+void test_parse_state_json() {
   const char* json =
-      "{\"totalRequests\":4321,\"totalInputTokens\":100,\"totalOutputTokens\":20,"
-      "\"totalCacheReadTokens\":5678000,\"totalCacheWrite5mTokens\":30,"
-      "\"totalCacheWrite1hTokens\":3,\"totalCostMicroCents\":1234000000,"
-      "\"services\":[{\"service\":\"inference\",\"totalRequests\":1,\"totalCostMicroCents\":2}],"
-      "\"comparison\":{\"current\":{\"totalCostMicroCents\":999,\"totalTokens\":999}}}";
-  UsageStats s;
-  TEST_ASSERT_TRUE(parseUsageSummaryJson(json, s) == ParseStatus::Ok);
-  TEST_ASSERT_EQUAL_UINT64(4321, s.requests);
-  TEST_ASSERT_EQUAL_UINT64(1234000000, s.costMicroCents);
-  TEST_ASSERT_EQUAL_UINT64(5678901, s.tokens);
+      "{\"go\":{"
+      "\"rolling\":{\"percent\":3,\"resets_at\":\"2026-12-19T12:00:00.000Z\"},"
+      "\"weekly\":{\"percent\":37,\"resets_at\":\"2027-02-01T00:00:00.000Z\"},"
+      "\"monthly\":{\"percent\":100,\"resets_at\":\"2028-02-29T23:59:59Z\"}},"
+      "\"billing\":{\"period_start\":\"2026-12-09T00:00:00Z\","
+      "\"period_reset\":\"2027-01-09T00:00:00Z\","
+      "\"cost_micro_cents\":1234000000,\"requests\":4321,\"tokens\":5678901},"
+      "\"api_keys\":["
+      "{\"name\":\"Dev Laptop\",\"share_percent\":50,\"cost_micro_cents\":500000000,\"cost_usd\":5},"
+      "{\"name\":\"QA Runner\",\"share_percent\":30,\"cost_micro_cents\":300000000,\"cost_usd\":3}],"
+      "\"unknown\":\"ignored\"}";
+  StateUpdate update;
+  TEST_ASSERT_TRUE(parseStateJson(json, update));
+  TEST_ASSERT_TRUE(update.hasGo);
+  TEST_ASSERT_TRUE(update.hasBilling);
+  TEST_ASSERT_TRUE(update.hasKeys);
+  TEST_ASSERT_EQUAL_INT(3, update.go.rolling.percent);
+  TEST_ASSERT_EQUAL_INT64(1797681600, update.go.rolling.resetsAt);
+  TEST_ASSERT_EQUAL_INT(100, update.go.monthly.percent);
+  TEST_ASSERT_FALSE(update.go.monthly.limited);
+  int64_t expectedStart = 0;
+  TEST_ASSERT_TRUE(parseIso8601Utc("2026-12-09T00:00:00Z", expectedStart));
+  TEST_ASSERT_EQUAL_INT64(expectedStart, update.period.startsAt);
+  TEST_ASSERT_EQUAL_UINT64(1234000000, update.stats.costMicroCents);
+  TEST_ASSERT_EQUAL_UINT64(4321, update.stats.requests);
+  TEST_ASSERT_EQUAL_UINT64(5678901, update.stats.tokens);
+  TEST_ASSERT_EQUAL_UINT(2, update.keys.size());
+  TEST_ASSERT_EQUAL_STRING("Dev Laptop", update.keys[0].name.c_str());
+  TEST_ASSERT_EQUAL_UINT64(500000000, update.keys[0].costMicroCents);
+  TEST_ASSERT_EQUAL_STRING("QA Runner", update.keys[1].name.c_str());
+  TEST_ASSERT_EQUAL_UINT64(300000000, update.keys[1].costMicroCents);
 
-  const char* encoded =
-      "{\"totalRequests\":\"12\",\"totalCostMicroCents\":\"45000000\","
-      "\"totalInputTokens\":\"7\",\"totalOutputTokens\":null}";
-  TEST_ASSERT_TRUE(parseUsageSummaryJson(encoded, s) == ParseStatus::Ok);
-  TEST_ASSERT_EQUAL_UINT64(12, s.requests);
-  TEST_ASSERT_EQUAL_UINT64(45000000, s.costMicroCents);
-  TEST_ASSERT_EQUAL_UINT64(7, s.tokens);
+  StateUpdate empty;
+  TEST_ASSERT_TRUE(parseStateJson("{}", empty));
+  TEST_ASSERT_FALSE(empty.hasGo);
+  TEST_ASSERT_FALSE(empty.hasBilling);
+  TEST_ASSERT_FALSE(empty.hasKeys);
 
-  const char* wide =
-      "{\"totalRequests\":2,\"totalCostMicroCents\":5000000000,"
-      "\"totalCacheReadTokens\":3000000000}";
-  TEST_ASSERT_TRUE(parseUsageSummaryJson(wide, s) == ParseStatus::Ok);
-  TEST_ASSERT_EQUAL_UINT64(5000000000ULL, s.costMicroCents);
-  TEST_ASSERT_EQUAL_UINT64(3000000000ULL, s.tokens);
+  StateUpdate keysOnly;
+  TEST_ASSERT_TRUE(parseStateJson("{\"api_keys\":[]}", keysOnly));
+  TEST_ASSERT_FALSE(keysOnly.hasGo);
+  TEST_ASSERT_FALSE(keysOnly.hasBilling);
+  TEST_ASSERT_TRUE(keysOnly.hasKeys);
+  TEST_ASSERT_EQUAL_UINT(0, keysOnly.keys.size());
 
-  const UsageStats before = s;
-  TEST_ASSERT_TRUE(parseUsageSummaryJson("{\"totalCostMicroCents\":1}", s) == ParseStatus::Invalid);
-  TEST_ASSERT_TRUE(parseUsageSummaryJson(
-      "{\"totalRequests\":1,\"totalCostMicroCents\":1,\"totalInputTokens\":-1}", s) ==
-      ParseStatus::Invalid);
-  TEST_ASSERT_TRUE(parseUsageSummaryJson(
-      "{\"totalRequests\":1,\"totalCostMicroCents\":1,"
-      "\"totalInputTokens\":18446744073709551615,\"totalOutputTokens\":1}", s) ==
-      ParseStatus::Invalid);
-  TEST_ASSERT_TRUE(parseUsageSummaryJson("nope", s) == ParseStatus::Invalid);
-  TEST_ASSERT_EQUAL_UINT64(before.requests, s.requests);
-  TEST_ASSERT_EQUAL_UINT64(before.costMicroCents, s.costMicroCents);
-  TEST_ASSERT_EQUAL_UINT64(before.tokens, s.tokens);
-}
+  StateUpdate partial;
+  TEST_ASSERT_TRUE(parseStateJson(
+      "{\"billing\":{\"period_start\":\"2026-12-09T00:00:00Z\","
+      "\"period_reset\":\"2027-01-09T00:00:00Z\","
+      "\"cost_micro_cents\":\"1234000000\",\"requests\":\"91\",\"tokens\":5678901}}",
+      partial));
+  TEST_ASSERT_FALSE(partial.hasGo);
+  TEST_ASSERT_TRUE(partial.hasBilling);
+  TEST_ASSERT_FALSE(partial.hasKeys);
+  TEST_ASSERT_EQUAL_UINT64(1234000000, partial.stats.costMicroCents);
+  TEST_ASSERT_EQUAL_UINT64(91, partial.stats.requests);
 
-void test_parse_identity_json() {
-  IdentityInfo info;
-  const char* personal =
-      "{\"workspace\":{\"id\":\"wrk_1\",\"name\":\"Home\"},"
-      "\"credential\":{\"kind\":\"personal_key\",\"user\":{\"id\":\"user_me\",\"email\":\"a@b.c\"}}}";
-  TEST_ASSERT_TRUE(parseIdentityJson(personal, info));
-  TEST_ASSERT_TRUE(info.personalKey);
-  TEST_ASSERT_EQUAL_STRING("user_me", info.userId.c_str());
-  TEST_ASSERT_EQUAL_STRING("wrk_1", info.workspaceId.c_str());
-
-  const char* service =
-      "{\"workspace\":{\"id\":\"wrk_1\"},"
-      "\"credential\":{\"kind\":\"service_key\",\"service_account\":{\"id\":\"svcacct_1\"}}}";
-  TEST_ASSERT_TRUE(parseIdentityJson(service, info));
-  TEST_ASSERT_FALSE(info.personalKey);
-
-  TEST_ASSERT_FALSE(parseIdentityJson("{\"workspace\":{\"id\":\"wrk_1\"}}", info));
-  TEST_ASSERT_FALSE(parseIdentityJson("oops", info));
-  TEST_ASSERT_FALSE(parseIdentityJson(
-      "{\"workspace\":{\"id\":\"wrk_1\"},\"credential\":{\"kind\":\"personal_key\"}}", info));
-}
-
-void test_json_parsers_with_large_unrelated_fields() {
-  std::string noise;
-  for (int i = 0; i < 300; ++i) {
-    if (i > 0) noise += ",";
-    noise += "{\"models\":[\"m1\",\"m2\"],\"note\":\"unrelated payload data that filters should drop\"}";
+  StateUpdate before;
+  before.hasGo = true;
+  before.go.rolling.percent = 42;
+  const char* bad[] = {
+      "not json",
+      "[]",
+      "{\"go\":{\"rolling\":{\"percent\":1,\"resets_at\":\"2026-12-19T12:00:00Z\"}}}",
+      "{\"go\":{\"rolling\":{\"percent\":1,\"resets_at\":\"bad\"},"
+      "\"weekly\":{\"percent\":1,\"resets_at\":\"2026-12-19T12:00:00Z\"},"
+      "\"monthly\":{\"percent\":1,\"resets_at\":\"2026-12-19T12:00:00Z\"}}}",
+      "{\"billing\":{\"period_start\":\"2026-12-09T00:00:00Z\"}}",
+      "{\"api_keys\":[{\"name\":\"x\"}]}",
+      "{\"api_keys\":[{\"name\":\"x\",\"cost_micro_cents\":-1}]}",
+      "{\"api_keys\":{}}",
+  };
+  for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+    TEST_ASSERT_FALSE_MESSAGE(parseStateJson(bad[i], before), bad[i]);
+    TEST_ASSERT_TRUE(before.hasGo);
+    TEST_ASSERT_FALSE(before.hasBilling);
+    TEST_ASSERT_FALSE(before.hasKeys);
+    TEST_ASSERT_EQUAL_INT(42, before.go.rolling.percent);
   }
-  const std::string summary =
-      "{\"totalRequests\":4321,\"totalCostMicroCents\":1234000000,\"totalInputTokens\":100,"
-      "\"noise\":[" + noise + "]}";
-  UsageStats s;
-  TEST_ASSERT_TRUE(parseUsageSummaryJson(summary.c_str(), s) == ParseStatus::Ok);
-  TEST_ASSERT_EQUAL_UINT64(4321, s.requests);
-  TEST_ASSERT_EQUAL_UINT64(1234000000, s.costMicroCents);
-  TEST_ASSERT_EQUAL_UINT64(100, s.tokens);
+}
+
+void test_parse_status_json() {
+  StatusUpdate s;
+  TEST_ASSERT_TRUE(parseStatusJson(
+      "{\"go\":{\"state\":\"ok\",\"code\":0},"
+      "\"stats\":{\"state\":\"stale\",\"code\":0},"
+      "\"keys\":{\"state\":\"auth\",\"code\":403}}",
+      s));
+  TEST_ASSERT_TRUE(s.go.state == SourceState::Ok);
+  TEST_ASSERT_EQUAL_INT(0, s.go.code);
+  TEST_ASSERT_TRUE(s.stats.state == SourceState::Stale);
+  TEST_ASSERT_TRUE(s.keys.state == SourceState::Auth);
+  TEST_ASSERT_EQUAL_INT(403, s.keys.code);
+
+  TEST_ASSERT_TRUE(parseStatusJson(
+      "{\"go\":{\"state\":\"auth\",\"code\":0},"
+      "\"stats\":{\"state\":\"ok\",\"code\":0},"
+      "\"keys\":{\"state\":\"stale\",\"code\":0}}",
+      s));
+  TEST_ASSERT_TRUE(s.go.state == SourceState::Auth);
+  TEST_ASSERT_EQUAL_INT(0, s.go.code);
+
+  const char* bad[] = {
+      "not json",
+      "[]",
+      "{}",
+      "{\"go\":{\"state\":\"ok\",\"code\":0},\"stats\":{\"state\":\"ok\",\"code\":0}}",
+      "{\"go\":{\"state\":\"bogus\",\"code\":0},\"stats\":{\"state\":\"ok\",\"code\":0},"
+      "\"keys\":{\"state\":\"ok\",\"code\":0}}",
+      "{\"go\":{\"state\":\"ok\",\"code\":-1},\"stats\":{\"state\":\"ok\",\"code\":0},"
+      "\"keys\":{\"state\":\"ok\",\"code\":0}}",
+      "{\"go\":{\"state\":\"ok\"},\"stats\":{\"state\":\"ok\",\"code\":0},"
+      "\"keys\":{\"state\":\"ok\",\"code\":0}}",
+  };
+  for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+    TEST_ASSERT_FALSE(parseStatusJson(bad[i], s));
+    TEST_ASSERT_TRUE(s.go.state == SourceState::Auth);
+    TEST_ASSERT_EQUAL_INT(0, s.go.code);
+  }
 }
 
 void test_touch_logic() {
@@ -443,145 +368,98 @@ void test_touch_logic() {
 }
 
 void test_setup_form_merge_and_escape() {
-  const SetupFormValues current("TestNet", "wifi-pass", "go-old", "console-old");
+  const SetupFormValues current("TestNet", "wifi-pass", "mqtt.local", "1883", "opencode-go-buddy");
   SetupFormValues out;
-  SetupFormValues submitted("TestNet", "", "", "");
 
-  TEST_ASSERT_TRUE(mergeSetupForm(current, submitted, out) == SetupFormError::None);
+  TEST_ASSERT_TRUE(mergeSetupForm(
+                       current,
+                       SetupFormValues("TestNet", "", "mqtt.local", "1883", "opencode-go-buddy"), out) ==
+                   SetupFormError::None);
   TEST_ASSERT_EQUAL_STRING("TestNet", out.ssid.c_str());
   TEST_ASSERT_EQUAL_STRING("wifi-pass", out.wifiPass.c_str());
-  TEST_ASSERT_EQUAL_STRING("go-old", out.goKey.c_str());
-  TEST_ASSERT_EQUAL_STRING("console-old", out.consoleKey.c_str());
+  TEST_ASSERT_EQUAL_STRING("mqtt.local", out.mqttHost.c_str());
+  TEST_ASSERT_EQUAL_STRING("1883", out.mqttPort.c_str());
+  TEST_ASSERT_EQUAL_STRING("opencode-go-buddy", out.mqttBaseTopic.c_str());
 
-  submitted = SetupFormValues("  NewNet  ", "", "  go-new  ", "  console-new  ");
-  TEST_ASSERT_TRUE(mergeSetupForm(current, submitted, out) == SetupFormError::None);
+  TEST_ASSERT_TRUE(mergeSetupForm(
+                       current,
+                       SetupFormValues("  NewNet  ", "", "  mqtt.local  ", " 01884 ", " /home/buddy/ "), out) ==
+                   SetupFormError::None);
   TEST_ASSERT_EQUAL_STRING("NewNet", out.ssid.c_str());
   TEST_ASSERT_EQUAL_STRING("", out.wifiPass.c_str());
-  TEST_ASSERT_EQUAL_STRING("go-new", out.goKey.c_str());
-  TEST_ASSERT_EQUAL_STRING("console-new", out.consoleKey.c_str());
+  TEST_ASSERT_EQUAL_STRING("mqtt.local", out.mqttHost.c_str());
+  TEST_ASSERT_EQUAL_STRING("1884", out.mqttPort.c_str());
+  TEST_ASSERT_EQUAL_STRING("home/buddy", out.mqttBaseTopic.c_str());
 
-  submitted = SetupFormValues("TestNet", " new pass ", "", "");
-  TEST_ASSERT_TRUE(mergeSetupForm(current, submitted, out) == SetupFormError::None);
+  TEST_ASSERT_TRUE(mergeSetupForm(
+                       current,
+                       SetupFormValues("TestNet", " new pass ", "broker", "1", "a/b_c-1.2"), out) ==
+                   SetupFormError::None);
   TEST_ASSERT_EQUAL_STRING(" new pass ", out.wifiPass.c_str());
+  TEST_ASSERT_EQUAL_STRING("1", out.mqttPort.c_str());
+  TEST_ASSERT_EQUAL_STRING("a/b_c-1.2", out.mqttBaseTopic.c_str());
 
-  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("", "", "", ""), out) ==
+  TEST_ASSERT_TRUE(mergeSetupForm(
+                       current,
+                       SetupFormValues("TestNet", "", "broker", "65535", "opencode-go-buddy"), out) ==
+                   SetupFormError::None);
+  TEST_ASSERT_EQUAL_STRING("65535", out.mqttPort.c_str());
+
+  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("", "", "broker", "1883", "topic"), out) ==
                    SetupFormError::SsidRequired);
-  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues(std::string(33, 'a'), "", "", ""), out) ==
+  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues(std::string(33, 'a'), "", "broker", "1883", "topic"), out) ==
                    SetupFormError::SsidTooLong);
-  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("TestNet", std::string(65, 'p'), "", ""), out) ==
+  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("TestNet", std::string(65, 'p'), "broker", "1883", "topic"), out) ==
                    SetupFormError::PasswordTooLong);
-  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("TestNet", "", std::string(257, 'k'), ""), out) ==
-                   SetupFormError::KeyTooLong);
-  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("TestNet", "", "bad\nkey", ""), out) ==
+  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("TestNet", "", "", "1883", "topic"), out) ==
+                   SetupFormError::MqttHostRequired);
+  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("TestNet", "", "   ", "1883", "topic"), out) ==
+                   SetupFormError::MqttHostRequired);
+  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("TestNet", "", std::string(254, 'h'), "1883", "topic"), out) ==
+                   SetupFormError::MqttHostTooLong);
+  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("TestNet", "", "http://broker", "1883", "topic"), out) ==
+                   SetupFormError::MqttHostInvalid);
+  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("TestNet", "", "bad host", "1883", "topic"), out) ==
+                   SetupFormError::MqttHostInvalid);
+  const char* badPorts[] = {"", "0", "65536", "abc", "1883x", "-1", "  "};
+  for (size_t i = 0; i < sizeof(badPorts) / sizeof(badPorts[0]); ++i) {
+    TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("TestNet", "", "broker", badPorts[i], "topic"), out) ==
+                     SetupFormError::MqttPortInvalid);
+  }
+  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("TestNet", "", "broker", "1883", ""), out) ==
+                   SetupFormError::TopicRequired);
+  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("TestNet", "", "broker", "1883", " / "), out) ==
+                   SetupFormError::TopicRequired);
+  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("TestNet", "", "broker", "1883", std::string(129, 't')), out) ==
+                   SetupFormError::TopicTooLong);
+  const char* badTopics[] = {"bad topic", "foo/#", "foo+bar", "caf\u00e9"};
+  for (size_t i = 0; i < sizeof(badTopics) / sizeof(badTopics[0]); ++i) {
+    TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("TestNet", "", "broker", "1883", badTopics[i]), out) ==
+                     SetupFormError::TopicInvalid);
+  }
+  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("TestNet", "", "bad\nhost", "1883", "topic"), out) ==
                    SetupFormError::ControlChar);
-
-  const SetupFormValues noGo("TestNet", "", "", "console-only");
-  TEST_ASSERT_TRUE(mergeSetupForm(noGo, SetupFormValues("TestNet", "", "", ""), out) ==
-                   SetupFormError::MissingGoKey);
-  const SetupFormValues noConsole("TestNet", "", "go-only", "");
-  TEST_ASSERT_TRUE(mergeSetupForm(noConsole, SetupFormValues("TestNet", "", "", ""), out) ==
-                   SetupFormError::MissingConsoleKey);
-  TEST_ASSERT_TRUE(mergeSetupForm(SetupFormValues(), SetupFormValues("TestNet", "p", "g", "c"), out) ==
+  TEST_ASSERT_TRUE(mergeSetupForm(current, SetupFormValues("TestNet", "bad\npass", "broker", "1883", "topic"), out) ==
+                   SetupFormError::ControlChar);
+  TEST_ASSERT_TRUE(mergeSetupForm(SetupFormValues(), SetupFormValues("TestNet", "p", "broker", "1883", "topic"), out) ==
                    SetupFormError::None);
 
   TEST_ASSERT_EQUAL_STRING("a&amp;b&lt;c&gt;&quot;d&quot;&#39;e&#39;",
                            htmlEscape("a&b<c>\"d\"'e'").c_str());
 }
 
-void test_http_status_headers_and_chunks() {
-  int status = 0;
-  TEST_ASSERT_TRUE(parseHttpStatusLine("HTTP/1.1 200 OK", status));
-  TEST_ASSERT_EQUAL_INT(200, status);
-  TEST_ASSERT_TRUE(parseHttpStatusLine("HTTP/1.0 404", status));
-  TEST_ASSERT_EQUAL_INT(404, status);
-  TEST_ASSERT_FALSE(parseHttpStatusLine("HTTP/1.1 99 X", status));
-  TEST_ASSERT_FALSE(parseHttpStatusLine("HTTP/2 200 OK", status));
-  TEST_ASSERT_FALSE(parseHttpStatusLine("", status));
-
-  HttpResponseMeta meta;
-  TEST_ASSERT_TRUE(applyHttpHeaderLine("Content-Length: 123", meta));
-  TEST_ASSERT_TRUE(meta.hasContentLength);
-  TEST_ASSERT_EQUAL_UINT64(123, meta.contentLength);
-  TEST_ASSERT_TRUE(applyHttpHeaderLine("Content-Length: 123", meta));
-  TEST_ASSERT_FALSE(applyHttpHeaderLine("Content-Length: 124", meta));
-  TEST_ASSERT_TRUE(applyHttpHeaderLine("Transfer-Encoding: gzip, Chunked", meta));
-  TEST_ASSERT_TRUE(meta.chunked);
-  TEST_ASSERT_TRUE(meta.hasContentLength);
-  TEST_ASSERT_FALSE(applyHttpHeaderLine("BadHeader", meta));
-  TEST_ASSERT_FALSE(applyHttpHeaderLine("Content-Length: -1", meta));
-
-  HttpResponseMeta ignored;
-  TEST_ASSERT_TRUE(applyHttpHeaderLine("X-Test: whatever", ignored));
-  TEST_ASSERT_FALSE(ignored.hasContentLength);
-  TEST_ASSERT_FALSE(ignored.chunked);
-
-  uint64_t size = 0;
-  TEST_ASSERT_TRUE(parseChunkSizeLine("1a", size));
-  TEST_ASSERT_EQUAL_UINT64(26, size);
-  TEST_ASSERT_TRUE(parseChunkSizeLine("A;foo=bar", size));
-  TEST_ASSERT_EQUAL_UINT64(10, size);
-  TEST_ASSERT_TRUE(parseChunkSizeLine("0", size));
-  TEST_ASSERT_EQUAL_UINT64(0, size);
-  TEST_ASSERT_TRUE(parseChunkSizeLine("0000000000000001", size));
-  TEST_ASSERT_EQUAL_UINT64(1, size);
-  TEST_ASSERT_FALSE(parseChunkSizeLine("", size));
-  TEST_ASSERT_FALSE(parseChunkSizeLine("xyz", size));
-  TEST_ASSERT_FALSE(parseChunkSizeLine("-1", size));
-  TEST_ASSERT_FALSE(parseChunkSizeLine("10000000000000000", size));
-}
-
-void test_console_round_state() {
-  const uint32_t base = 300000, retry = 300000, cap = 1800000;
-  ConsoleRoundState s = nextConsoleRoundState(ConsoleRoundState(false, 0, base),
-                                              ConsoleRoundKind::Auth, 401, base, retry, cap);
-  TEST_ASSERT_TRUE(s.auth);
-  TEST_ASSERT_EQUAL_INT(401, s.authCode);
-  TEST_ASSERT_EQUAL_UINT32(retry, s.intervalMs);
-
-  // A transient retry must not clear an existing auth failure.
-  s = nextConsoleRoundState(s, ConsoleRoundKind::Transient, 0, base, retry, cap);
-  TEST_ASSERT_TRUE(s.auth);
-  TEST_ASSERT_EQUAL_INT(401, s.authCode);
-  TEST_ASSERT_EQUAL_UINT32(retry, s.intervalMs);
-
-  s = nextConsoleRoundState(s, ConsoleRoundKind::Auth, 403, base, retry, cap);
-  TEST_ASSERT_TRUE(s.auth);
-  TEST_ASSERT_EQUAL_INT(403, s.authCode);
-
-  s = nextConsoleRoundState(s, ConsoleRoundKind::Clean, 0, base, retry, cap);
-  TEST_ASSERT_FALSE(s.auth);
-  TEST_ASSERT_EQUAL_INT(0, s.authCode);
-  TEST_ASSERT_EQUAL_UINT32(base, s.intervalMs);
-
-  ConsoleRoundState t = nextConsoleRoundState(ConsoleRoundState(false, 0, base),
-                                              ConsoleRoundKind::Transient, 0, base, retry, cap);
-  TEST_ASSERT_FALSE(t.auth);
-  TEST_ASSERT_EQUAL_UINT32(600000, t.intervalMs);
-  t = nextConsoleRoundState(ConsoleRoundState(false, 0, 600000), ConsoleRoundKind::Transient, 0, base, retry, cap);
-  TEST_ASSERT_EQUAL_UINT32(1200000, t.intervalMs);
-  t = nextConsoleRoundState(ConsoleRoundState(false, 0, 1200000), ConsoleRoundKind::Transient, 0, base, retry, cap);
-  TEST_ASSERT_EQUAL_UINT32(1800000, t.intervalMs);
-}
-
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_iso8601_utc);
   RUN_TEST(test_utc_labels);
-  RUN_TEST(test_one_month_before_utc);
-  RUN_TEST(test_period_summary_dates);
   RUN_TEST(test_scalar_formats);
   RUN_TEST(test_go_lines);
   RUN_TEST(test_billing_lines);
   RUN_TEST(test_api_key_share_lines);
   RUN_TEST(test_lines_fit_edges);
-  RUN_TEST(test_parse_go_usage_json);
-  RUN_TEST(test_parse_usage_summary_json);
-  RUN_TEST(test_parse_api_key_usage_json);
-  RUN_TEST(test_parse_identity_json);
-  RUN_TEST(test_json_parsers_with_large_unrelated_fields);
+  RUN_TEST(test_parse_state_json);
+  RUN_TEST(test_parse_status_json);
   RUN_TEST(test_touch_logic);
   RUN_TEST(test_setup_form_merge_and_escape);
-  RUN_TEST(test_http_status_headers_and_chunks);
-  RUN_TEST(test_console_round_state);
   return UNITY_END();
 }

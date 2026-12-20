@@ -75,186 +75,148 @@ bool readUint(JsonVariantConst value, uint64_t& out) {
   return false;
 }
 
-bool parseMeter(JsonVariantConst value, GoMeter& out) {
-  JsonObjectConst meter = value.as<JsonObjectConst>();
-  if (meter.isNull()) {
+bool parseMeterState(JsonVariantConst value, GoMeter& out) {
+  if (!value.is<JsonObjectConst>()) {
     return false;
   }
   double percent = 0.0;
   int64_t resetsAt = 0;
-  if (!readNumber(meter["percent"], percent) || !readIso(meter["resetsAt"], resetsAt)) {
+  if (!readNumber(value["percent"], percent) || !readIso(value["resets_at"], resetsAt)) {
     return false;
   }
-  bool limited = false;
-  if (!meter["status"].isNull()) {
-    std::string status;
-    if (!readString(meter["status"], status)) {
-      return false;
-    }
-    limited = status == "rate-limited";
+  int shown = 0;
+  if (percent >= 100.0) {
+    shown = 100;
+  } else if (percent > 0.0) {
+    shown = static_cast<int>(percent);
   }
-  int shown = 100;
-  if (!limited) {
-    if (percent <= 0.0) {
-      shown = 0;
-    } else if (percent >= 100.0) {
-      shown = 100;
-    } else {
-      shown = static_cast<int>(percent);
-    }
+  out = GoMeter(shown, false, resetsAt);
+  return true;
+}
+
+bool parseSourceStatus(JsonVariantConst value, SourceStatus& out) {
+  if (!value.is<JsonObjectConst>()) {
+    return false;
   }
-  out = GoMeter(shown, limited, resetsAt);
+  std::string state;
+  if (!readString(value["state"], state)) {
+    return false;
+  }
+  SourceState parsed;
+  if (state == "ok") {
+    parsed = SourceState::Ok;
+  } else if (state == "stale") {
+    parsed = SourceState::Stale;
+  } else if (state == "auth") {
+    parsed = SourceState::Auth;
+  } else {
+    return false;
+  }
+  JsonVariantConst codeValue = value["code"];
+  if (!codeValue.is<int>()) {
+    return false;
+  }
+  const int code = codeValue.as<int>();
+  if (code < 0) {
+    return false;
+  }
+  out = SourceStatus(parsed, code);
   return true;
 }
 
 }  // namespace
 
-bool parseGoUsageJson(const char* json, GoUsage& out) {
+bool parseStateJson(const char* json, StateUpdate& out) {
   if (json == nullptr) {
     return false;
   }
   JsonDocument doc;
-  JsonDocument filter;
-  const char* meters[3] = {"rolling", "weekly", "monthly"};
-  for (int i = 0; i < 3; ++i) {
-    filter["usage"][meters[i]]["status"] = true;
-    filter["usage"][meters[i]]["percent"] = true;
-    filter["usage"][meters[i]]["resetsAt"] = true;
-  }
-  if (deserializeJson(doc, json, DeserializationOption::Filter(filter))) {
-    return false;
-  }
-  JsonObjectConst usage = doc["usage"].as<JsonObjectConst>();
-  if (usage.isNull()) {
-    return false;
-  }
-  GoMeter rolling, weekly, monthly;
-  if (!parseMeter(usage["rolling"], rolling) || !parseMeter(usage["weekly"], weekly) ||
-      !parseMeter(usage["monthly"], monthly)) {
-    return false;
-  }
-  out.rolling = rolling;
-  out.weekly = weekly;
-  out.monthly = monthly;
-  return true;
-}
-
-bool parseIdentityJson(const char* json, IdentityInfo& out) {
-  if (json == nullptr) {
-    return false;
-  }
-  JsonDocument doc;
-  JsonDocument filter;
-  filter["workspace"]["id"] = true;
-  filter["credential"]["kind"] = true;
-  filter["credential"]["user"]["id"] = true;
-  if (deserializeJson(doc, json, DeserializationOption::Filter(filter))) {
+  if (deserializeJson(doc, json)) {
     return false;
   }
   JsonObjectConst root = doc.as<JsonObjectConst>();
   if (root.isNull()) {
     return false;
   }
-  std::string kind;
-  if (!readString(root["credential"]["kind"], kind)) {
-    return false;
-  }
-  IdentityInfo info;
-  info.personalKey = kind == "personal_key";
-  if (info.personalKey) {
-    if (!readString(root["credential"]["user"]["id"], info.userId) || info.userId.empty() ||
-        !readString(root["workspace"]["id"], info.workspaceId) || info.workspaceId.empty()) {
+
+  StateUpdate parsed;
+  if (!root["go"].isNull()) {
+    GoMeter rolling, weekly, monthly;
+    if (!parseMeterState(root["go"]["rolling"], rolling) ||
+        !parseMeterState(root["go"]["weekly"], weekly) ||
+        !parseMeterState(root["go"]["monthly"], monthly)) {
       return false;
     }
-  } else {
-    readString(root["workspace"]["id"], info.workspaceId);
+    parsed.hasGo = true;
+    parsed.go.rolling = rolling;
+    parsed.go.weekly = weekly;
+    parsed.go.monthly = monthly;
   }
-  out = info;
+
+  if (!root["billing"].isNull()) {
+    JsonObjectConst billing = root["billing"].as<JsonObjectConst>();
+    if (billing.isNull()) {
+      return false;
+    }
+    int64_t periodStart = 0, periodReset = 0;
+    uint64_t cost = 0, requests = 0, tokens = 0;
+    if (!readIso(billing["period_start"], periodStart) ||
+        !readIso(billing["period_reset"], periodReset) ||
+        !readUint(billing["cost_micro_cents"], cost) ||
+        !readUint(billing["requests"], requests) ||
+        !readUint(billing["tokens"], tokens)) {
+      return false;
+    }
+    parsed.hasBilling = true;
+    parsed.period = BillingPeriod(periodStart, periodReset);
+    parsed.stats = UsageStats(cost, requests, tokens);
+  }
+
+  if (!root["api_keys"].isNull()) {
+    if (!root["api_keys"].is<JsonArrayConst>()) {
+      return false;
+    }
+    std::vector<ApiKeyUsage> keys;
+    for (JsonVariantConst itemVar : root["api_keys"].as<JsonArrayConst>()) {
+      JsonObjectConst item = itemVar.as<JsonObjectConst>();
+      if (item.isNull()) {
+        return false;
+      }
+      std::string name;
+      uint64_t cost = 0;
+      if (!readString(item["name"], name) || !readUint(item["cost_micro_cents"], cost)) {
+        return false;
+      }
+      keys.push_back(ApiKeyUsage(name, cost));
+    }
+    parsed.hasKeys = true;
+    parsed.keys.swap(keys);
+  }
+
+  out = parsed;
   return true;
 }
 
-ParseStatus parseUsageSummaryJson(const char* json, UsageStats& out) {
+bool parseStatusJson(const char* json, StatusUpdate& out) {
   if (json == nullptr) {
-    return ParseStatus::Invalid;
+    return false;
   }
-  static const char* const kTokenFields[] = {
-      "totalInputTokens",        "totalOutputTokens",      "totalCacheReadTokens",
-      "totalCacheWrite5mTokens", "totalCacheWrite1hTokens"};
   JsonDocument doc;
-  JsonDocument filter;
-  filter["totalRequests"] = true;
-  filter["totalCostMicroCents"] = true;
-  for (size_t i = 0; i < sizeof(kTokenFields) / sizeof(kTokenFields[0]); ++i) {
-    filter[kTokenFields[i]] = true;
-  }
-  if (deserializeJson(doc, json, DeserializationOption::Filter(filter))) {
-    return ParseStatus::Invalid;
+  if (deserializeJson(doc, json)) {
+    return false;
   }
   JsonObjectConst root = doc.as<JsonObjectConst>();
   if (root.isNull()) {
-    return ParseStatus::Invalid;
+    return false;
   }
-  uint64_t requests = 0;
-  uint64_t cost = 0;
-  if (!readUint(root["totalRequests"], requests) ||
-      !readUint(root["totalCostMicroCents"], cost)) {
-    return ParseStatus::Invalid;
+  StatusUpdate parsed;
+  if (!parseSourceStatus(root["go"], parsed.go) ||
+      !parseSourceStatus(root["stats"], parsed.stats) ||
+      !parseSourceStatus(root["keys"], parsed.keys)) {
+    return false;
   }
-  const uint64_t maxU64 = std::numeric_limits<uint64_t>::max();
-  uint64_t tokens = 0;
-  for (size_t i = 0; i < sizeof(kTokenFields) / sizeof(kTokenFields[0]); ++i) {
-    JsonVariantConst value = root[kTokenFields[i]];
-    if (value.isNull()) {
-      continue;
-    }
-    uint64_t part = 0;
-    if (!readUint(value, part) || tokens > maxU64 - part) {
-      return ParseStatus::Invalid;
-    }
-    tokens += part;
-  }
-  out = UsageStats(cost, requests, tokens);
-  return ParseStatus::Ok;
-}
-
-ParseStatus parseApiKeyUsageJson(const char* json, std::vector<ApiKeyUsage>& out) {
-  if (json == nullptr) {
-    return ParseStatus::Invalid;
-  }
-  JsonDocument doc;
-  JsonDocument filter;
-  filter[0]["name"] = true;
-  filter[0]["serviceAccountName"] = true;
-  filter[0]["totalCostMicroCents"] = true;
-  if (deserializeJson(doc, json, DeserializationOption::Filter(filter)) ||
-      !doc.is<JsonArrayConst>()) {
-    return ParseStatus::Invalid;
-  }
-  std::vector<ApiKeyUsage> parsed;
-  for (JsonVariantConst itemVar : doc.as<JsonArrayConst>()) {
-    JsonObjectConst item = itemVar.as<JsonObjectConst>();
-    if (item.isNull()) {
-      return ParseStatus::Invalid;
-    }
-    uint64_t cost = 0;
-    if (!readUint(item["totalCostMicroCents"], cost)) {
-      return ParseStatus::Invalid;
-    }
-    std::string name;
-    if (!item["name"].isNull() && !readString(item["name"], name)) {
-      return ParseStatus::Invalid;
-    }
-    if (name.empty() && !item["serviceAccountName"].isNull() &&
-        !readString(item["serviceAccountName"], name)) {
-      return ParseStatus::Invalid;
-    }
-    if (name.empty()) {
-      name = "Removed key";
-    }
-    parsed.push_back(ApiKeyUsage(name, cost));
-  }
-  out.swap(parsed);
-  return ParseStatus::Ok;
+  out = parsed;
+  return true;
 }
 
 }  // namespace gobuddy

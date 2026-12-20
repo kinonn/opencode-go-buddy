@@ -1,39 +1,47 @@
 #pragma once
 
-#include <string>
+#include <vector>
 
 #include <gobuddy/model.h>
 
 namespace gobuddy {
 
-enum class ParseStatus { Ok, Unavailable, Invalid };
+enum class SourceState { Ok, Stale, Auth };
 
-// Parses the Go usage payload. Requires rolling/weekly/monthly with numeric
-// percent and ISO resetsAt. "rate-limited" forces percent=100 and limited=true;
-// any other status leaves limited=false and clamps percent to 0..100.
-bool parseGoUsageJson(const char* json, GoUsage& out);
+struct SourceStatus {
+  SourceState state;
+  int code;
 
-struct IdentityInfo {
-  bool personalKey;
-  std::string userId;
-  std::string workspaceId;
-
-  IdentityInfo() : personalKey(false) {}
+  SourceStatus() : state(SourceState::Stale), code(0) {}
+  SourceStatus(SourceState s, int c) : state(s), code(c) {}
 };
 
-// Parses /api/v2/me. Returns false on malformed JSON or missing credential.kind.
-// A non-personal key is valid output with personalKey=false.
-bool parseIdentityJson(const char* json, IdentityInfo& out);
+struct StatusUpdate {
+  SourceStatus go;
+  SourceStatus stats;
+  SourceStatus keys;
+};
 
-// Parses the internal Console usage summary for a period. Requires
-// totalRequests and totalCostMicroCents; token fields are optional and summed.
-// Numbers may be JSON numbers or unsigned decimal strings. Invalid input
-// leaves out untouched.
-ParseStatus parseUsageSummaryJson(const char* json, UsageStats& out);
+// Parsed subset of the backend's retained state JSON. Sections absent from the
+// message leave their has* flag false so cached values stay on screen.
+struct StateUpdate {
+  bool hasGo;
+  GoUsage go;
+  bool hasBilling;
+  BillingPeriod period;
+  UsageStats stats;
+  bool hasKeys;
+  std::vector<ApiKeyUsage> keys;
 
-// Parses the internal Console usage-by-API-key array for a period. Requires
-// totalCostMicroCents per entry; name falls back to serviceAccountName, then
-// "Removed key". Invalid input leaves out untouched.
-ParseStatus parseApiKeyUsageJson(const char* json, std::vector<ApiKeyUsage>& out);
+  StateUpdate() : hasGo(false), go(), hasBilling(false), period(), stats(), hasKeys(false), keys() {}
+};
+
+// Parses the backend <base>/state JSON. Present sections must be well formed;
+// unknown fields are ignored. On failure out is left untouched.
+bool parseStateJson(const char* json, StateUpdate& out);
+
+// Parses the backend <base>/status JSON. Requires go, stats and keys objects
+// with state "ok", "stale" or "auth" and a non-negative HTTP code.
+bool parseStatusJson(const char* json, StatusUpdate& out);
 
 }  // namespace gobuddy

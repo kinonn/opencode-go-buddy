@@ -92,7 +92,8 @@ void drawAuthError(bool goPage, int code) {
   } else {
     lines.push_back(goPage ? "USE GO KEY" : "USE PERSONAL KEY");
   }
-  lines.push_back("HOLD 10S TO SET UP");
+  // Keys are configured in the backend container now.
+  lines.push_back("CHECK BACKEND");
   drawCenteredBlock(lines, 14, 12);
 }
 

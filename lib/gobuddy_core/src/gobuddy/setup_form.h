@@ -7,12 +7,14 @@ namespace gobuddy {
 struct SetupFormValues {
   std::string ssid;
   std::string wifiPass;
-  std::string goKey;
-  std::string consoleKey;
+  std::string mqttHost;
+  std::string mqttPort;
+  std::string mqttBaseTopic;
 
   SetupFormValues() {}
-  SetupFormValues(const std::string& s, const std::string& p, const std::string& g, const std::string& c)
-      : ssid(s), wifiPass(p), goKey(g), consoleKey(c) {}
+  SetupFormValues(const std::string& s, const std::string& p, const std::string& h,
+                  const std::string& port, const std::string& topic)
+      : ssid(s), wifiPass(p), mqttHost(h), mqttPort(port), mqttBaseTopic(topic) {}
 };
 
 enum class SetupFormError {
@@ -20,17 +22,21 @@ enum class SetupFormError {
   SsidRequired,
   SsidTooLong,
   PasswordTooLong,
-  KeyTooLong,
   ControlChar,
-  MissingGoKey,
-  MissingConsoleKey
+  MqttHostRequired,
+  MqttHostTooLong,
+  MqttHostInvalid,
+  MqttPortInvalid,
+  TopicRequired,
+  TopicTooLong,
+  TopicInvalid
 };
 
-// Merges submitted portal fields into the current config. Whitespace around
-// SSID/keys is trimmed; Wi-Fi passwords are kept verbatim. Blank key fields
-// keep the existing key. A blank Wi-Fi password keeps the existing password
-// only when the SSID is unchanged; a changed SSID with blank password means an
-// open network. Output is only written on success.
+// Merges submitted portal fields into the current config. SSID, broker host,
+// port and topic prefix are trimmed (the topic also loses outer slashes).
+// Blank Wi-Fi password keeps the existing password only when the SSID is
+// unchanged; a changed SSID with blank password means an open network. Output
+// is only written on success.
 SetupFormError mergeSetupForm(const SetupFormValues& current, const SetupFormValues& submitted,
                               SetupFormValues& out);
 

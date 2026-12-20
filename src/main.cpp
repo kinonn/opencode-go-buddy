@@ -1,30 +1,29 @@
 #include <Arduino.h>
+#include <PubSubClient.h>
 #include <WiFi.h>
 
+#include <cstdio>
 #include <ctime>
 #include <string>
 #include <vector>
 
-#include <gobuddy/console_state.h>
 #include <gobuddy/format.h>
-#include <gobuddy/time_util.h>
+#include <gobuddy/json_parse.h>
 
 #include "app_config.h"
-#include "opencode_api.h"
 #include "setup_portal.h"
 #include "touch.h"
 #include "ui.h"
 
 namespace {
 
-constexpr uint32_t kGoBaseMs = 60000;
-constexpr uint32_t kConsoleBaseMs = 300000;
-constexpr uint32_t kMaxBackoffMs = 1800000;
-constexpr uint32_t kAuthRetryMs = 300000;
 constexpr uint32_t kWifiRetryMs = 30000;
 constexpr uint32_t kNtpRetryMs = 15000;
 constexpr uint32_t kWifiConnectTimeoutMs = 20000;
 constexpr uint32_t kNtpWaitMs = 15000;
+constexpr uint32_t kMqttRetryMinMs = 2000;
+constexpr uint32_t kMqttRetryMaxMs = 30000;
+constexpr uint16_t kMqttBufferSize = 8192;
 constexpr time_t kMinValidTime = 1700000000;
 constexpr time_t kNtpResyncSec = 6 * 3600;
 
@@ -34,42 +33,42 @@ struct AppState {
   AppConfig cfg;
   Page page = Page::Go;
 
-  std::string userId;
-  std::string workspaceId;
+  std::string stateTopic;
+  std::string statusTopic;
+  std::string availabilityTopic;
+  std::string mqttClientId;
 
   gobuddy::GoUsage goUsage;
   bool haveGo = false;
-  bool goAuth = false;
-  int goAuthCode = 0;
-  bool goStale = false;
-  const char* goMessage = "CONNECTING WIFI...";
-  uint32_t nextGoAt = 0;
-  uint32_t goIntervalMs = kGoBaseMs;
-
   gobuddy::BillingPeriod period;
   gobuddy::UsageStats stats;
   bool haveStats = false;
-  bool statsTransient = false;
   std::vector<gobuddy::ApiKeyUsage> apiKeys;
-  size_t keyPage = 0;
   bool haveKeys = false;
-  bool keysTransient = false;
-  bool consoleAuth = false;
-  int consoleAuthCode = 0;
-  uint32_t nextConsoleAt = 0;
-  uint32_t consoleIntervalMs = kConsoleBaseMs;
+  size_t keyPage = 0;
+
+  gobuddy::StatusUpdate status;
+  bool haveStatus = false;
+  bool haveAvailability = false;
+  bool backendOnline = false;
+
+  bool mqttConnected = false;
+  uint32_t nextMqttAt = 0;
+  uint32_t mqttBackoffMs = kMqttRetryMinMs;
 
   bool wifiWasConnected = false;
   bool timeWasOk = false;
   uint32_t nextWifiAt = 0;
   uint32_t nextNtpAt = 0;
   time_t lastNtpSyncAt = 0;
-  int64_t lastDay = -1;
   time_t lastMinuteKey = -1;
+  const char* goMessage = "CONNECTING WIFI...";
   bool dirty = true;
 };
 
 AppState app;
+WiFiClient wifiClient;
+PubSubClient mqttClient(wifiClient);
 
 bool isDue(uint32_t now, uint32_t at) {
   return static_cast<int32_t>(now - at) >= 0;
@@ -79,60 +78,84 @@ uint32_t nextBackoff(uint32_t current, uint32_t cap) {
   return current >= cap / 2 ? cap : current * 2;
 }
 
+bool linkStale() {
+  return !app.mqttConnected;
+}
+
+bool backendDown() {
+  return app.haveAvailability && !app.backendOnline;
+}
+
+bool forcedStale() {
+  return linkStale() || backendDown();
+}
+
 GoView makeGoView(time_t now) {
   GoView view;
   view.nowEpoch = static_cast<int64_t>(now);
-  if (app.goAuth) {
+  if (app.haveStatus && app.status.go.state == gobuddy::SourceState::Auth) {
     view.kind = PageViewKind::AuthError;
-    view.authCode = app.goAuthCode;
+    view.authCode = app.status.go.code;
     return view;
   }
   if (app.haveGo) {
     view.kind = PageViewKind::Data;
     view.usage = app.goUsage;
-    view.stale = app.goStale;
+    view.stale = forcedStale() || (app.haveStatus && app.status.go.state == gobuddy::SourceState::Stale);
     return view;
   }
   view.kind = PageViewKind::Message;
-  view.message = app.goMessage;
+  if (!app.mqttConnected) {
+    view.message = app.goMessage;
+  } else if (backendDown()) {
+    view.message = "BACKEND OFFLINE\nHOLD 10S TO SET UP\nRETRYING...";
+  } else if (app.haveStatus && app.status.go.state == gobuddy::SourceState::Stale) {
+    view.message = "NO GO DATA YET\nRETRYING...";
+  } else {
+    view.message = app.goMessage;
+  }
   return view;
 }
 
 BillingView makeBillingView() {
   BillingView view;
-  if (app.consoleAuth) {
+  if (app.haveStatus && app.status.stats.state == gobuddy::SourceState::Auth) {
     view.kind = PageViewKind::AuthError;
-    view.authCode = app.consoleAuthCode;
+    view.authCode = app.status.stats.code;
     return view;
   }
   if (!app.haveStats) {
     view.kind = PageViewKind::Message;
-    view.message = app.statsTransient ? "CONSOLE DATA\nUNAVAILABLE" : "FETCHING DATA...";
+    const bool stale = forcedStale() ||
+                       (app.haveStatus && app.status.stats.state == gobuddy::SourceState::Stale);
+    view.message = stale ? "CONSOLE DATA\nUNAVAILABLE" : "FETCHING DATA...";
     return view;
   }
   view.kind = PageViewKind::Data;
   view.period = app.period;
   view.stats = app.stats;
-  view.stale = app.statsTransient;
+  view.stale = forcedStale() || (app.haveStatus && app.status.stats.state == gobuddy::SourceState::Stale);
   return view;
 }
 
 KeysView makeKeysView() {
   KeysView view;
-  if (app.consoleAuth) {
+  if (app.haveStatus && app.status.keys.state == gobuddy::SourceState::Auth) {
     view.kind = PageViewKind::AuthError;
-    view.authCode = app.consoleAuthCode;
+    view.authCode = app.status.keys.code;
     return view;
   }
   if (!app.haveKeys) {
     view.kind = PageViewKind::Message;
-    view.message = app.keysTransient ? "CONSOLE DATA\nUNAVAILABLE" : "FETCHING DATA...";
+    const bool stale = forcedStale() ||
+                       (app.haveStatus && app.status.keys.state == gobuddy::SourceState::Stale);
+    view.message = stale ? "CONSOLE DATA\nUNAVAILABLE" : "FETCHING DATA...";
     return view;
   }
   view.kind = PageViewKind::Data;
   view.keys = app.apiKeys;
   view.page = app.keyPage;
-  view.stale = app.keysTransient;
+  view.stale = forcedStale() || (app.haveStatus && app.status.keys.state == gobuddy::SourceState::Stale);
   return view;
 }
 
@@ -176,142 +199,110 @@ bool syncTimeBlocking() {
   return std::time(nullptr) >= kMinValidTime;
 }
 
-void pollGo(uint32_t ms) {
-  gobuddy::GoUsage fresh;
-  const ApiResult result = fetchGoUsage(app.cfg, fresh);
-  app.dirty = true;
-  if (result.status == ApiStatus::Ok) {
-    app.goUsage = fresh;
-    app.haveGo = true;
-    app.goAuth = false;
-    app.goAuthCode = 0;
-    app.goStale = false;
-    app.goMessage = "";
-    app.goIntervalMs = kGoBaseMs;
-    app.nextGoAt = ms + app.goIntervalMs;
-    Serial.println("[go] ok");
-  } else if (result.status == ApiStatus::Auth) {
-    app.goAuth = true;
-    app.goAuthCode = result.code;
-    app.goIntervalMs = kAuthRetryMs;
-    app.nextGoAt = ms + kAuthRetryMs;
-    Serial.printf("[go] auth error (%d)\n", result.code);
-  } else {
-    app.goStale = app.haveGo;
-    if (!app.haveGo) {
-      app.goMessage = "NO GO DATA YET\nRETRYING...";
-    }
-    app.goIntervalMs = nextBackoff(app.goIntervalMs, kMaxBackoffMs);
-    app.nextGoAt = ms + app.goIntervalMs;
-    Serial.println("[go] transient failure");
+const char* sourceStateName(gobuddy::SourceState state) {
+  switch (state) {
+    case gobuddy::SourceState::Ok:
+      return "ok";
+    case gobuddy::SourceState::Stale:
+      return "stale";
+    case gobuddy::SourceState::Auth:
+      return "auth";
   }
+  return "?";
 }
 
-void finishConsoleRound(uint32_t ms, bool roundAuth, int roundAuthCode, bool roundTransient) {
-  const gobuddy::ConsoleRoundKind kind =
-      roundAuth ? gobuddy::ConsoleRoundKind::Auth
-                : (roundTransient ? gobuddy::ConsoleRoundKind::Transient : gobuddy::ConsoleRoundKind::Clean);
-  const gobuddy::ConsoleRoundState previous(app.consoleAuth, app.consoleAuthCode, app.consoleIntervalMs);
-  const gobuddy::ConsoleRoundState next =
-      gobuddy::nextConsoleRoundState(previous, kind, roundAuthCode, kConsoleBaseMs, kAuthRetryMs, kMaxBackoffMs);
-  app.consoleAuth = next.auth;
-  app.consoleAuthCode = next.authCode;
-  app.consoleIntervalMs = next.intervalMs;
-  app.nextConsoleAt = ms + next.intervalMs;
-  app.dirty = true;
-  if (roundAuth) {
-    Serial.printf("[console] auth error (%d)\n", roundAuthCode);
-  }
-}
-
-void pollConsole(uint32_t ms, time_t now) {
-  bool roundAuth = false;
-  int roundAuthCode = 0;
-  bool roundTransient = false;
-
-  if (app.userId.empty()) {
-    std::string userId;
-    std::string workspaceId;
-    const ApiResult result = fetchIdentity(app.cfg, userId, workspaceId);
-    if (result.status == ApiStatus::Ok) {
-      app.userId = userId;
-      app.workspaceId = workspaceId;
-      Serial.println("[console] identity ok");
-    } else if (result.status == ApiStatus::Auth) {
-      roundAuth = true;
-      roundAuthCode = result.code;
-      Serial.printf("[console] identity auth error (%d)\n", result.code);
-    } else {
-      roundTransient = true;
-      app.statsTransient = true;
-      app.keysTransient = true;
-      Serial.println("[console] identity transient failure");
-    }
-    if (roundAuth || roundTransient) {
-      finishConsoleRound(ms, roundAuth, roundAuthCode, roundTransient);
-      return;
-    }
-  }
-
-  if (!app.haveGo) {
-    // The Go monthly meter reset anchors the billing period.
-    app.statsTransient = true;
-    app.keysTransient = true;
-    app.nextConsoleAt = ms + 5000;
-    app.dirty = true;
+void applyStatePayload(const uint8_t* payload, unsigned int length) {
+  const std::string text(reinterpret_cast<const char*>(payload), length);
+  gobuddy::StateUpdate update;
+  if (!gobuddy::parseStateJson(text.c_str(), update)) {
+    Serial.println("[mqtt] state parse failed");
     return;
   }
-
-  const gobuddy::BillingPeriod freshPeriod(
-      gobuddy::oneMonthBeforeUtc(app.goUsage.monthly.resetsAt), app.goUsage.monthly.resetsAt);
-  char from[11];
-  char to[11];
-  gobuddy::periodSummaryDates(freshPeriod.startsAt, freshPeriod.resetsAt,
-                              static_cast<int64_t>(now), from, to);
-  gobuddy::UsageStats freshStats;
-  const ApiResult statsResult =
-      fetchPeriodStats(app.cfg, app.workspaceId, app.userId, from, to, freshStats);
-  if (statsResult.status == ApiStatus::Ok) {
-    app.period = freshPeriod;
-    app.stats = freshStats;
-    app.haveStats = true;
-    app.statsTransient = false;
-    Serial.println("[console] stats ok");
-  } else if (statsResult.status == ApiStatus::Auth) {
-    roundAuth = true;
-    roundAuthCode = statsResult.code;
-    Serial.printf("[console] stats auth error (%d)\n", statsResult.code);
-  } else {
-    app.statsTransient = true;
-    roundTransient = true;
-    Serial.println("[console] stats transient failure");
+  if (update.hasGo) {
+    app.goUsage = update.go;
+    app.haveGo = true;
   }
-
-  if (!roundAuth) {
-    std::vector<gobuddy::ApiKeyUsage> freshKeys;
-    const ApiResult keysResult = fetchApiKeyUsage(app.cfg, app.workspaceId, from, to, freshKeys);
-    if (keysResult.status == ApiStatus::Ok) {
-      app.apiKeys.swap(freshKeys);
-      app.haveKeys = true;
-      app.keysTransient = false;
-      const size_t pages = gobuddy::apiKeyPageCount(app.apiKeys);
-      if (app.keyPage >= pages) {
-        app.keyPage = pages - 1;
-      }
-      Serial.printf("[console] keys ok (%u keys)\n",
-                    static_cast<unsigned>(app.apiKeys.size()));
-    } else if (keysResult.status == ApiStatus::Auth) {
-      roundAuth = true;
-      roundAuthCode = keysResult.code;
-      Serial.printf("[console] keys auth error (%d)\n", keysResult.code);
-    } else {
-      app.keysTransient = true;
-      roundTransient = true;
-      Serial.println("[console] keys transient failure");
+  if (update.hasBilling) {
+    app.period = update.period;
+    app.stats = update.stats;
+    app.haveStats = true;
+  }
+  if (update.hasKeys) {
+    app.apiKeys = update.keys;
+    app.haveKeys = true;
+    const size_t pages = gobuddy::apiKeyPageCount(app.apiKeys);
+    if (app.keyPage >= pages) {
+      app.keyPage = pages - 1;
     }
   }
+  app.dirty = true;
+  Serial.printf("[mqtt] state updated (go=%d stats=%d keys=%d/%u)\n",
+                update.hasGo ? 1 : 0, update.hasBilling ? 1 : 0,
+                update.hasKeys ? 1 : 0,
+                static_cast<unsigned>(update.keys.size()));
+}
 
-  finishConsoleRound(ms, roundAuth, roundAuthCode, roundTransient);
+void applyStatusPayload(const uint8_t* payload, unsigned int length) {
+  const std::string text(reinterpret_cast<const char*>(payload), length);
+  gobuddy::StatusUpdate update;
+  if (!gobuddy::parseStatusJson(text.c_str(), update)) {
+    Serial.println("[mqtt] status parse failed");
+    return;
+  }
+  app.status = update;
+  app.haveStatus = true;
+  app.dirty = true;
+  Serial.printf("[mqtt] status updated go=%s/%d stats=%s/%d keys=%s/%d\n",
+                sourceStateName(update.go.state), update.go.code,
+                sourceStateName(update.stats.state), update.stats.code,
+                sourceStateName(update.keys.state), update.keys.code);
+}
+
+void applyAvailabilityPayload(const uint8_t* payload, unsigned int length) {
+  const std::string text(reinterpret_cast<const char*>(payload), length);
+  if (text == "online") {
+    app.haveAvailability = true;
+    app.backendOnline = true;
+  } else if (text == "offline") {
+    app.haveAvailability = true;
+    app.backendOnline = false;
+  } else {
+    return;
+  }
+  app.dirty = true;
+  Serial.printf("[mqtt] backend %s\n", text.c_str());
+}
+
+void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
+  if (app.stateTopic == topic) {
+    applyStatePayload(payload, length);
+  } else if (app.statusTopic == topic) {
+    applyStatusPayload(payload, length);
+  } else if (app.availabilityTopic == topic) {
+    applyAvailabilityPayload(payload, length);
+  }
+}
+
+bool connectMqtt(uint32_t ms) {
+  if (!mqttClient.connect(app.mqttClientId.c_str())) {
+    return false;
+  }
+  if (!mqttClient.subscribe(app.stateTopic.c_str(), 1) ||
+      !mqttClient.subscribe(app.statusTopic.c_str(), 1) ||
+      !mqttClient.subscribe(app.availabilityTopic.c_str(), 1)) {
+    mqttClient.disconnect();
+    return false;
+  }
+  app.mqttConnected = true;
+  app.mqttBackoffMs = kMqttRetryMinMs;
+  app.nextMqttAt = ms + kMqttRetryMinMs;
+  if (!app.haveGo && !(app.haveStatus && app.status.go.state == gobuddy::SourceState::Auth)) {
+    app.goMessage = "FETCHING DATA...";
+  }
+  app.dirty = true;
+  Serial.printf("[mqtt] connected (%s:%u)\n", app.cfg.mqttHost.c_str(),
+                static_cast<unsigned>(app.cfg.mqttPort));
+  return true;
 }
 
 }  // namespace
@@ -330,14 +321,25 @@ void setup() {
     ESP.restart();
   }
 
-  const uint32_t start = millis();
-  app.goMessage = "CONNECTING WIFI...";
-  renderCurrentPage();
+  app.stateTopic = app.cfg.mqttBaseTopic + "/state";
+  app.statusTopic = app.cfg.mqttBaseTopic + "/status";
+  app.availabilityTopic = app.cfg.mqttBaseTopic + "/availability";
+  char idBuf[32];
+  std::snprintf(idBuf, sizeof idBuf, "gobuddy-%06llx",
+                static_cast<unsigned long long>(ESP.getEfuseMac() & 0xFFFFFFULL));
+  app.mqttClientId = idBuf;
 
+  mqttClient.setBufferSize(kMqttBufferSize);
+  mqttClient.setKeepAlive(15);
+  mqttClient.setServer(app.cfg.mqttHost.c_str(), app.cfg.mqttPort);
+  mqttClient.setCallback(onMqttMessage);
+
+  renderCurrentPage();
+  Serial.println("[net] connecting wifi");
   if (!connectWifiBlocking()) {
     app.wifiWasConnected = false;
     app.goMessage = "WIFI FAILED\nHOLD 10S TO SET UP\nRETRYING...";
-    app.nextWifiAt = start + kWifiRetryMs;
+    app.nextWifiAt = millis() + kWifiRetryMs;
     app.dirty = true;
     Serial.println("[net] wifi connect failed");
     return;
@@ -347,7 +349,6 @@ void setup() {
   Serial.println("[net] wifi connected");
   app.goMessage = "SYNCING TIME...";
   renderCurrentPage();
-
   if (!syncTimeBlocking()) {
     app.timeWasOk = false;
     app.nextNtpAt = millis() + kNtpRetryMs;
@@ -359,10 +360,8 @@ void setup() {
   const time_t now = std::time(nullptr);
   app.timeWasOk = true;
   app.lastNtpSyncAt = now;
-  app.lastDay = gobuddy::utcDayNumber(static_cast<int64_t>(now));
   app.goMessage = "FETCHING DATA...";
-  app.nextGoAt = millis();
-  app.nextConsoleAt = millis();
+  app.nextMqttAt = millis();
   app.dirty = true;
   Serial.println("[time] synchronized");
 }
@@ -401,21 +400,18 @@ void loop() {
     if (wifiUp) {
       app.nextWifiAt = ms;
       app.nextNtpAt = ms;
-      app.nextGoAt = ms;
-      app.nextConsoleAt = ms;
-      if (!app.haveGo && !app.goAuth) {
+      app.nextMqttAt = ms;
+      if (!app.haveGo && !(app.haveStatus && app.status.go.state == gobuddy::SourceState::Auth)) {
         app.goMessage = timeOk ? "FETCHING DATA..." : "SYNCING TIME...";
       }
       Serial.println("[net] wifi connected");
     } else {
       app.timeWasOk = false;
-      app.goStale = true;
-      app.statsTransient = true;
-      app.keysTransient = true;
+      app.mqttConnected = false;
+      mqttClient.disconnect();
+      app.mqttBackoffMs = kMqttRetryMinMs;
       app.nextWifiAt = ms + kWifiRetryMs;
-      if (!app.haveGo && !app.goAuth) {
-        app.goMessage = "WIFI LOST\nHOLD 10S TO SET UP\nRETRYING...";
-      }
+      app.goMessage = "WIFI LOST\nHOLD 10S TO SET UP\nRETRYING...";
       Serial.println("[net] wifi lost");
     }
   }
@@ -425,59 +421,55 @@ void loop() {
       WiFi.begin(app.cfg.ssid.c_str(), app.cfg.wifiPass.c_str());
       app.nextWifiAt = ms + kWifiRetryMs;
     }
-  }
+  } else {
+    if (!timeOk) {
+      if (isDue(ms, app.nextNtpAt)) {
+        configTime(0, 0, "pool.ntp.org", "time.google.com");
+        app.nextNtpAt = ms + kNtpRetryMs;
+      }
+      if (!app.mqttConnected) {
+        app.goMessage = "SYNCING TIME...";
+      }
+      app.timeWasOk = false;
+    } else {
+      if (!app.timeWasOk) {
+        app.timeWasOk = true;
+        app.lastNtpSyncAt = now;
+        app.nextMqttAt = ms;
+        if (!app.haveGo && !(app.haveStatus && app.status.go.state == gobuddy::SourceState::Auth)) {
+          app.goMessage = "FETCHING DATA...";
+        }
+        app.dirty = true;
+        Serial.println("[time] synchronized");
+      }
+      if (app.lastNtpSyncAt > 0 && (now - app.lastNtpSyncAt) >= kNtpResyncSec) {
+        configTime(0, 0, "pool.ntp.org", "time.google.com");
+        app.lastNtpSyncAt = now;
+      }
 
-  if (wifiUp && !timeOk) {
-    if (isDue(ms, app.nextNtpAt)) {
-      configTime(0, 0, "pool.ntp.org", "time.google.com");
-      app.nextNtpAt = ms + kNtpRetryMs;
-    }
-    if (!app.haveGo && !app.goAuth) {
-      app.goMessage = "SYNCING TIME...";
-    }
-    app.timeWasOk = false;
-  }
-
-  if (wifiUp && timeOk && !app.timeWasOk) {
-    app.timeWasOk = true;
-    app.lastNtpSyncAt = now;
-    app.lastDay = gobuddy::utcDayNumber(static_cast<int64_t>(now));
-    if (!app.haveGo && !app.goAuth) {
-      app.goMessage = "FETCHING DATA...";
-    }
-    app.nextGoAt = ms;
-    app.nextConsoleAt = ms;
-    app.dirty = true;
-    Serial.println("[time] synchronized");
-  }
-
-  if (wifiUp && timeOk && app.timeWasOk && app.lastNtpSyncAt > 0 &&
-      (now - app.lastNtpSyncAt) >= kNtpResyncSec) {
-    configTime(0, 0, "pool.ntp.org", "time.google.com");
-    app.lastNtpSyncAt = now;
-  }
-
-  if (timeOk) {
-    const int64_t day = gobuddy::utcDayNumber(static_cast<int64_t>(now));
-    if (app.lastDay < 0) {
-      app.lastDay = day;
-    } else if (day != app.lastDay) {
-      app.lastDay = day;
-      app.nextGoAt = ms;
-      app.nextConsoleAt = ms;
-      app.dirty = true;
-      Serial.println("[time] UTC day changed; refreshing");
-    }
-  }
-
-  // ponytail: HTTPS calls block for up to ~15 s, so a tap during a fetch can be
-  // missed; move touch capture to an ISR if that becomes noticeable.
-  if (wifiUp && timeOk) {
-    if (isDue(ms, app.nextGoAt)) {
-      pollGo(ms);
-    }
-    if (isDue(ms, app.nextConsoleAt)) {
-      pollConsole(ms, std::time(nullptr));
+      if (!app.mqttConnected) {
+        if (isDue(ms, app.nextMqttAt)) {
+          // ponytail: PubSubClient::connect can block for a few seconds on an
+          // unreachable broker; a tap entirely inside it can be missed.
+          if (!connectMqtt(ms)) {
+            app.nextMqttAt = ms + app.mqttBackoffMs;
+            app.mqttBackoffMs = nextBackoff(app.mqttBackoffMs, kMqttRetryMaxMs);
+            app.goMessage = "MQTT OFFLINE\nHOLD 10S TO SET UP\nRETRYING...";
+            app.dirty = true;
+            Serial.println("[mqtt] connect failed");
+          }
+        }
+      } else {
+        mqttClient.loop();
+        if (!mqttClient.connected()) {
+          app.mqttConnected = false;
+          mqttClient.disconnect();
+          app.nextMqttAt = ms + kMqttRetryMinMs;
+          app.goMessage = "MQTT OFFLINE\nHOLD 10S TO SET UP\nRETRYING...";
+          app.dirty = true;
+          Serial.println("[mqtt] disconnected");
+        }
+      }
     }
   }
 
