@@ -20,7 +20,7 @@ import (
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 )
 
-const backendVersion = "2.0.0"
+const backendVersion = "1.0.0"
 
 type AppConfig struct {
 	OpenCodeURL     string
