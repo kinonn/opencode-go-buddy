@@ -92,7 +92,7 @@ void drawAuthError(bool goPage, int code) {
   } else {
     lines.push_back(goPage ? "USE GO KEY" : "USE PERSONAL KEY");
   }
-  lines.push_back("HOLD 3S TO SET UP");
+  lines.push_back("HOLD 10S TO SET UP");
   drawCenteredBlock(lines, 14, 12);
 }
 

@@ -307,7 +307,7 @@ void setup() {
 
   if (!connectWifiBlocking()) {
     app.wifiWasConnected = false;
-    app.goMessage = "WIFI FAILED\nHOLD 3S TO SET UP\nRETRYING...";
+    app.goMessage = "WIFI FAILED\nHOLD 10S TO SET UP\nRETRYING...";
     app.nextWifiAt = start + kWifiRetryMs;
     app.dirty = true;
     Serial.println("[net] wifi connect failed");
@@ -371,7 +371,7 @@ void loop() {
       app.statsTransient = true;
       app.nextWifiAt = ms + kWifiRetryMs;
       if (!app.haveGo && !app.goAuth) {
-        app.goMessage = "WIFI LOST\nHOLD 3S TO SET UP\nRETRYING...";
+        app.goMessage = "WIFI LOST\nHOLD 10S TO SET UP\nRETRYING...";
       }
       Serial.println("[net] wifi lost");
     }

@@ -344,14 +344,19 @@ void test_touch_logic() {
   TouchLogic d;
   d.update(true, 100);
   TEST_ASSERT_TRUE(d.update(true, 3099) == TouchLogic::Event::None);
-  TEST_ASSERT_TRUE(d.update(true, 3100) == TouchLogic::Event::OpenSetup);
-  TEST_ASSERT_TRUE(d.update(true, 4000) == TouchLogic::Event::None);
-  TEST_ASSERT_TRUE(d.update(false, 4100) == TouchLogic::Event::None);
+  TEST_ASSERT_TRUE(d.update(true, 10099) == TouchLogic::Event::None);
+  TEST_ASSERT_TRUE(d.update(true, 10100) == TouchLogic::Event::OpenSetup);
+  TEST_ASSERT_TRUE(d.update(true, 20000) == TouchLogic::Event::None);
+  TEST_ASSERT_TRUE(d.update(false, 20100) == TouchLogic::Event::None);
+  // A fresh hold after release needs another full 10 s.
+  TEST_ASSERT_TRUE(d.update(true, 30000) == TouchLogic::Event::None);
+  TEST_ASSERT_TRUE(d.update(true, 39999) == TouchLogic::Event::None);
+  TEST_ASSERT_TRUE(d.update(true, 40000) == TouchLogic::Event::OpenSetup);
 
   TouchLogic e;
   e.update(true, 5000);
   int opens = 0;
-  for (uint32_t t = 5010; t <= 9000; t += 10) {
+  for (uint32_t t = 5010; t <= 16000; t += 10) {
     if (e.update(true, t) == TouchLogic::Event::OpenSetup) {
       ++opens;
     }

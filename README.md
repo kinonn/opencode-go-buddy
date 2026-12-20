@@ -111,7 +111,7 @@ Permission labels in the Console have changed over time: **Restricted** was prev
 
    Sections `[1] Go usage` and `[2] Console identity` should return HTTP 200, with `[2]` showing `credential.kind = personal_key`. See [Live API probe](#live-api-probe-run-locally) for the usage-summary and budget checks.
 
-When a key expires or is revoked, only its page shows an auth error (`GO KEY ERROR` or `CONSOLE KEY ERROR`). Enter replacement keys through the 3-second-hold setup portal; blank fields keep existing values. Keys are stored in plaintext NVS (see [Limits and security](#limits-and-security)).
+When a key expires or is revoked, only its page shows an auth error (`GO KEY ERROR` or `CONSOLE KEY ERROR`). Enter replacement keys through the 10-second-hold setup portal; blank fields keep existing values. Keys are stored in plaintext NVS (see [Limits and security](#limits-and-security)).
 
 ## Build and flash
 
@@ -151,7 +151,7 @@ Toolchain versions used: PlatformIO Core 6.2.0, `espressif32` 6.11.0 (arduino-es
 4. Enter the 2.4 GHz Wi-Fi SSID and password, the Go API key and the Console personal API key (see [Keys you need](#keys-you-need)). Save; the device reboots and joins Wi-Fi.
 5. Page 1 appears by default. Quick-tap the touch pad to flip to page 2.
 
-Re-opening setup later: **hold the touch pad for 3 seconds** while the device is running. It disconnects, shows the setup screen and starts the `GoBuddy-Setup` AP again. Blank secret fields keep the previously saved values, so this is also how you rotate keys. The portal times out after 5 minutes and reboots.
+Re-opening setup later: **hold the touch pad for 10 seconds** while the device is running. It disconnects, shows the setup screen and starts the `GoBuddy-Setup` AP again. Blank secret fields keep the previously saved values, so this is also how you rotate keys. The portal times out after 3 minutes and reboots. While the GoBuddy Setup screen is open, release the pad and hold it again for 10 seconds to reboot immediately without waiting for the timeout.
 
 On the AP, keys and the Wi-Fi password are never rendered back into the HTML form; only the SSID is prefilled.
 
@@ -160,8 +160,9 @@ On the AP, keys and the Wi-Fi password are never rendered back into the HTML for
 | Gesture | Action |
 |---|---|
 | Press < 1 s, release | Flip page (tap) on release |
-| Press 1 s to < 3 s | Ignored |
-| Hold 3 s | Open setup portal immediately; releasing does not flip the page |
+| Press 1 s to < 10 s | Ignored |
+| Hold 10 s | Open setup portal immediately; releasing does not flip the page |
+| On setup screen: fresh 10 s hold | Reboot immediately (release first if the setup-opening hold is still pressed) |
 
 The input is debounced for 30 ms. Page 1 is selected on every boot.
 
@@ -207,7 +208,7 @@ The usage-summary and current-budgets endpoints are internal and undocumented (t
 
 - Go usage polls every 60 s; Console identity (once), stats and budget poll every 300 s. Both poll immediately after boot, after Wi-Fi reconnects, and when the UTC date changes. Countdowns tick locally every minute.
 - Time syncs with NTP at boot/reconnect, and is resynchronized every 6 h. HTTPS is only attempted once UTC time is valid.
-- **Auth errors (401/403 or a non-personal Console key)** replace only the affected page with `GO KEY ERROR` / `CONSOLE KEY ERROR`, the HTTP code, and `HOLD 3S TO SET UP`. The other page stays usable. Auth retries happen every 300 s; saving keys through the portal reboots the device.
+- **Auth errors (401/403 or a non-personal Console key)** replace only the affected page with `GO KEY ERROR` / `CONSOLE KEY ERROR`, the HTTP code, and `HOLD 10S TO SET UP`. The other page stays usable. Auth retries happen every 300 s; saving keys through the portal reboots the device.
 - **Transient failures** (Wi-Fi loss, DNS/TLS/timeouts, 429/5xx, malformed responses) keep the last good values on the affected page and draw a 3×3 stale marker at the bottom-right. With no data yet, a status message is shown instead (`WIFI LOST ...`, `SYNCING TIME...`, `NO GO DATA YET ...`, `CONSOLE DATA UNAVAILABLE`). Backoff doubles per source up to 30 minutes and resets on success. Invalid bodies never overwrite the last good totals.
 - An encrypted TLS connection is always used (`WiFiClientSecure` with the GTS Root R4 PEM, redirects never followed because the request is built directly against `opencode.ai`). `setInsecure()` is never used.
 - Each HTTPS request runs under **one 15-second budget** (5 s TCP connect timeout, 10 s TLS handshake timeout, then non-blocking reads against the same deadline for status, headers and body). A stalled connection or body aborts instead of hanging the main loop.
@@ -250,7 +251,7 @@ Pending user-side checks (not run in this environment):
 | Page 1 values match the Go endpoint for all three windows | Awaiting hardware |
 | Tap flips pages; page 2 budget and month-to-date Cost/Requests/Tokens match Console My usage (This month) | Awaiting hardware |
 | Countdowns tick each minute; bars reflect percent used and spent fraction | Awaiting hardware |
-| Hold 3 s opens setup without toggling; 1.5 s hold does nothing; blank fields keep existing keys | Awaiting hardware |
+| Hold 10 s opens setup without toggling; 5 s hold does nothing; fresh 10 s hold on setup reboots immediately; portal times out after 3 min; blank fields keep existing keys | Awaiting hardware |
 | Invalid Console key → `CONSOLE KEY ERROR` on page 2 only; service-account key → `USE PERSONAL KEY`; restoring recovers | Awaiting hardware |
 | Wi-Fi drop or bad Go key → stale marker (with cached data) or auth error on the affected page only; restoring recovers | Awaiting hardware |
 | Serial monitor shows no API keys | Awaiting hardware |
@@ -261,8 +262,8 @@ Pending user-side checks (not run in this environment):
 |---|---|
 | Screen stays blank | Wiring on GPIO 8/9, OLED address `0x3C`, 3.3 V supply; try another USB cable/port. |
 | Screen is mirrored or offset | Your 0.96" module may be an SH1106/SH1107 variant rather than SSD1306; this firmware targets SSD1306 128×64 at `0x3C`. |
-| Setup AP not visible | Hold the touch pad 3 s; confirm TTP223 VCC/GND and signal on GPIO 7; ensure the sensor is in momentary active-high mode. |
-| Wi-Fi will not connect | ESP32-C3 needs a **2.4 GHz** network; check SSID/password via the 3 s hold portal; move closer to the router. |
+| Setup AP not visible | Hold the touch pad 10 s; confirm TTP223 VCC/GND and signal on GPIO 7; ensure the sensor is in momentary active-high mode. |
+| Wi-Fi will not connect | ESP32-C3 needs a **2.4 GHz** network; check SSID/password via the 10 s hold portal; move closer to the router. |
 | `GO KEY ERROR 401/403` on page 1 | Go key is invalid/expired, belongs to a workspace without Go, or lacks the `Models` permission `/usage` needs. Verify it with the curl command in [Keys you need](#keys-you-need), then re-enter a valid key through the portal. |
 | `CONSOLE KEY ERROR` on page 2 | Console key invalid/expired or missing Usage: Read / Spend limits: Read. `USE PERSONAL KEY` means a service-account key was used; create a personal key. |
 | `MONTHLY BUDGET N/A / BUDGET UNAVAILABLE` | Neither budget endpoint returned a budget for your member. Cost/Requests/Tokens still work. Run the probe to see which endpoint answered. |
@@ -274,7 +275,7 @@ Pending user-side checks (not run in this environment):
 ## Limits and security
 
 - **Plaintext NVS**: keys are stored unencrypted in flash. Physical access to the board can recover them. Use a restricted Console personal key (Usage: Read + Spend limits: Read) and rotate via the setup portal if the device is lost. Flash encryption is not enabled.
-- **3 s hold opens the portal**: anyone with physical access can reconfigure the device. The AP is WPA2-protected with the fixed password shown on the OLED and in this README; it is not a secret from someone holding the device.
+- **10 s hold opens the portal**: anyone with physical access can reconfigure the device. The AP is WPA2-protected with the fixed password shown on the OLED and in this README; it is not a secret from someone holding the device.
 - **Blocking HTTP**: network calls run in the main loop; a tap that happens entirely during a fetch may be missed. Marked with `# ponytail:` in `src/main.cpp`; ISR-captured touch is the upgrade path.
 - **Usage summary every 5 minutes**: fetches the same internal Console summary endpoint (`/console/api/usage/summary`) its My usage page uses, with `includeLegacyKeys=true`. Console rate limits (300 req/min) are far away.
 - **UTC only**: dates, countdowns and month-to-date windows are UTC. Local time zones are intentionally not applied.

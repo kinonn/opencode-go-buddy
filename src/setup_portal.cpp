@@ -8,10 +8,11 @@
 #include <gobuddy/setup_form.h>
 
 #include "app_config.h"
+#include "touch.h"
 
 namespace {
 
-constexpr uint32_t kPortalTimeoutMs = 300000;
+constexpr uint32_t kPortalTimeoutMs = 180000;  // 3 minutes
 
 DNSServer dnsServer;
 WebServer server(80);
@@ -142,6 +143,11 @@ void runSetupPortal(const AppConfig& current) {
   while (!saved && static_cast<uint32_t>(millis() - start) < kPortalTimeoutMs) {
     dnsServer.processNextRequest();
     server.handleClient();
+    // A fresh 10 s hold on the setup screen reboots immediately. A hold that
+    // is still continuing from opening the portal does not retrigger.
+    if (touchPoll(millis()) == gobuddy::TouchLogic::Event::OpenSetup) {
+      break;
+    }
     delay(2);
   }
   server.stop();

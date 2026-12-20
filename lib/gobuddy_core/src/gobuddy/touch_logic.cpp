@@ -12,7 +12,7 @@ TouchLogic::Event TouchLogic::update(bool pressed, uint32_t nowMs) {
       pressAt_ = nowMs;
       return Event::None;
     }
-    if (!holdFired_ && static_cast<uint32_t>(nowMs - pressAt_) >= 3000u) {
+    if (!holdFired_ && static_cast<uint32_t>(nowMs - pressAt_) >= 10000u) {
       holdFired_ = true;
       return Event::OpenSetup;
     }
