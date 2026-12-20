@@ -107,13 +107,17 @@ void runSetupPortal(const AppConfig& current) {
   WiFi.disconnect(true);
   delay(100);
   WiFi.mode(WIFI_AP);
-  WiFi.softAP(kSetupApSsid, kSetupApPassword);
+  Serial.println("[setup] starting AP");
+  const bool apStarted = WiFi.softAP(kSetupApSsid, kSetupApPassword);
   const IPAddress ip = WiFi.softAPIP();
+  Serial.printf("[setup] AP %s ip=%s\n", apStarted ? "started" : "FAILED",
+                ip.toString().c_str());
   dnsServer.start(53, "*", ip);
 
   bool saved = false;
 
   server.on("/", HTTP_GET, [&current]() {
+    Serial.println("[setup] serving form");
     server.send(200, "text/html", formPage(current, ""));
   });
 
@@ -124,6 +128,7 @@ void runSetupPortal(const AppConfig& current) {
     }
     if (!server.hasArg("ssid") || !server.hasArg("wpass") || !server.hasArg("mhost") ||
         !server.hasArg("mport") || !server.hasArg("mtopic")) {
+      Serial.println("[setup] save rejected: missing fields");
       server.send(400, "text/html", formPage(current, "Missing form fields."));
       return;
     }
@@ -136,6 +141,7 @@ void runSetupPortal(const AppConfig& current) {
     gobuddy::SetupFormValues merged;
     const gobuddy::SetupFormError error = gobuddy::mergeSetupForm(cur, submitted, merged);
     if (error != gobuddy::SetupFormError::None) {
+      Serial.printf("[setup] save rejected: form error %d\n", static_cast<int>(error));
       server.send(400, "text/html", formPage(current, errorMessage(error)));
       return;
     }
@@ -147,10 +153,12 @@ void runSetupPortal(const AppConfig& current) {
     next.mqttPort = parsePort(merged.mqttPort);
     next.mqttBaseTopic = merged.mqttBaseTopic;
     if (!config_store::save(next)) {
+      Serial.println("[setup] save failed: NVS write error");
       server.send(500, "text/html", formPage(current, "Could not save configuration."));
       return;
     }
     saved = true;
+    Serial.println("[setup] saved; rebooting");
     server.send(200, "text/html", savedPage());
   });
 
@@ -170,6 +178,9 @@ void runSetupPortal(const AppConfig& current) {
       break;
     }
     delay(2);
+  }
+  if (!saved) {
+    Serial.println("[setup] portal closed without saving");
   }
   server.stop();
   dnsServer.stop();
