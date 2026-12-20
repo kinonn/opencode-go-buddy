@@ -284,7 +284,7 @@ std::vector<std::string> apiKeyShareLines(const std::vector<ApiKeyUsage>& keys) 
                      padLeft(moneyForWidth(cost, 6), 6));
   };
 
-  const size_t kMaxRows = 6;
+  const size_t kMaxRows = 5;
   const size_t shownCount = positive.size() <= kMaxRows ? positive.size() : kMaxRows - 1;
   std::vector<std::string> lines;
   lines.reserve(kMaxRows);

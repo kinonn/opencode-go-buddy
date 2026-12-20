@@ -193,9 +193,10 @@ Data source: `GET https://opencode.ai/inference/go/v1/usage` with the Go key.
 
 ### Page 3 — API key usage share
 
-- Up to six rows sorted by Cost descending, matching Console's `/usage/team?range=period&view=keys` table. Each row is `name share% cost` in 21 columns.
+- Up to five rows sorted by Cost descending, matching Console's `/usage/team?range=period&view=keys` table. Each row is `name share% cost` in 21 columns.
 - Key names use up to 10 characters; share is the key's cost divided by the sum of all keys' cost for the period, rounded to the nearest percent; cost uses a 6-character field (full cents up to `$99.99`, otherwise whole dollars then compact `$12.3M`) with one space after the percent sign. For example: `Dev Laptop 50%  $5.00`.
-- Zero-cost keys are omitted. If more than six keys have usage, the top five are shown plus an `OTHER` row aggregating the rest. With no positive usage the screen shows `NO API KEY USAGE`.
+- Zero-cost keys are omitted. If more than five keys have usage, the top four are shown plus an `OTHER` row aggregating the rest. With no positive usage the screen shows `NO API KEY USAGE`.
+- Rows are separated by 5 px of blank space (13 px line pitch) and vertically centered above the stale-marker area.
 - Missing key names fall back to the service-account name, then `Removed key`.
 - Uses the same current Go billing-period dates as page 2 and queries `GET https://opencode.ai/console/api/usage/keys?range=30d&from=<period start>&to=<period end cap>` (workspace-wide, no `userId` or `includeLegacyKeys`, exactly like the Console team keys view).
 
@@ -271,7 +272,7 @@ Pending user-side checks (not run in this environment):
 | `GO KEY ERROR 401/403` on page 1 | Go key is invalid/expired, belongs to a workspace without Go, or lacks the `Models` permission `/usage` needs. Verify it with the curl command in [Keys you need](#keys-you-need), then re-enter a valid key through the portal. |
 | `CONSOLE KEY ERROR` on page 2 or 3 | Console key invalid/expired or missing Usage: Read. `USE PERSONAL KEY` means a service-account key was used; create a personal key. |
 | Page 2 Cost/Requests/Tokens differ from Console | Page 2 covers the current Go billing period: whole UTC days from one calendar month before the Go monthly reset through today, capped at the day before the reset, with `includeLegacyKeys=true`. Console's `/usage/me` defaults to **Today** without `?range=`; compare the same dates/period. |
-| Page 3 API key shares differ from Console | Page 3 mirrors `/usage/team?range=period&view=keys`: same current-period dates, workspace-wide keys, cost metric, sorted descending. Zero-cost keys are omitted; beyond six keys only the top five plus `OTHER` are shown, and names are truncated to 10 characters. |
+| Page 3 API key shares differ from Console | Page 3 mirrors `/usage/team?range=period&view=keys`: same current-period dates, workspace-wide keys, cost metric, sorted descending. Zero-cost keys are omitted; beyond five keys only the top four plus `OTHER` are shown, and names are truncated to 10 characters. |
 | Values look frozen with a small dot bottom-right | Stale marker: the last fetch failed transiently (Wi-Fi, DNS, timeout, 429/5xx). The device keeps the last good values and retries with backoff. |
 | A quick tap was ignored | A blocking HTTPS call may have been in progress (up to 15 s timeout, usually ~1 s). Tap again; see Limits. |
 | SuperMini LED glows faintly | On some boards it is tied to GPIO 8 (I²C SDA) and follows bus traffic; cosmetic. |

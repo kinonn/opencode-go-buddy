@@ -180,13 +180,12 @@ void test_api_key_share_lines() {
   many.push_back(ApiKeyUsage("F", 400000000ULL));
   many.push_back(ApiKeyUsage("G", 300000000ULL));
   const std::vector<std::string> top = apiKeyShareLines(many);
-  TEST_ASSERT_EQUAL_UINT(6, top.size());
+  TEST_ASSERT_EQUAL_UINT(5, top.size());
   assertLine("A          44% $40.00", top[0]);
   assertLine("B          22% $20.00", top[1]);
   assertLine("C          11% $10.00", top[2]);
   assertLine("D           9%  $8.00", top[3]);
-  assertLine("E           6%  $5.00", top[4]);
-  assertLine("OTHER       8%  $7.00", top[5]);
+  assertLine("OTHER      13% $12.00", top[4]);
 
   std::vector<ApiKeyUsage> huge;
   huge.push_back(ApiKeyUsage("Very long api key name", 1234567800000000ULL));
