@@ -16,10 +16,8 @@ std::string formatCompact(uint64_t value);
 // Page 1: header + three meter rows (21 columns each).
 std::vector<std::string> goLines(const GoUsage& usage, int64_t nowEpoch);
 
-// Page 2 stat rows: "COST ...  REQ ..." and "TOKENS ...".
-std::vector<std::string> statsLines(const MonthStats& stats);
-
-// Page 2: header, left, spent/reset, then statsLines (5 lines total).
-std::vector<std::string> budgetLines(const Budget& budget, const MonthStats& stats);
+// Page 2: period date range, "COST ...", "REQUESTS ..." (exact), "TOKENS ..."
+// (4 lines total; exact requests fall back to compact only past 12 digits).
+std::vector<std::string> billingLines(const BillingPeriod& period, const UsageStats& stats);
 
 }  // namespace gobuddy

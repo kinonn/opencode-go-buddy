@@ -24,27 +24,20 @@ struct GoUsage {
   GoMeter monthly;
 };
 
-struct MonthStats {
+struct UsageStats {
   uint64_t costMicroCents;
   uint64_t requests;
   uint64_t tokens;
 
-  MonthStats(uint64_t c = 0, uint64_t r = 0, uint64_t t = 0)
+  UsageStats(uint64_t c = 0, uint64_t r = 0, uint64_t t = 0)
       : costMicroCents(c), requests(r), tokens(t) {}
 };
 
-struct Budget {
-  bool available;
-  uint64_t limitMicroCents;
-  uint64_t spentMicroCents;
+struct BillingPeriod {
+  int64_t startsAt;
   int64_t resetsAt;
 
-  Budget(bool a = false, uint64_t limit = 0, uint64_t spent = 0, int64_t reset = 0)
-      : available(a), limitMicroCents(limit), spentMicroCents(spent), resetsAt(reset) {}
-
-  uint64_t leftMicroCents() const {
-    return spentMicroCents >= limitMicroCents ? 0 : limitMicroCents - spentMicroCents;
-  }
+  BillingPeriod(int64_t s = 0, int64_t r = 0) : startsAt(s), resetsAt(r) {}
 };
 
 }  // namespace gobuddy

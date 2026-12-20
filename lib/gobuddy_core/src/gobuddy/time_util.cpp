@@ -1,6 +1,7 @@
 #include <gobuddy/time_util.h>
 
 #include <cstdio>
+#include <cstring>
 
 namespace gobuddy {
 namespace {
@@ -114,18 +115,44 @@ void epochToUtcDate(int64_t epoch, int& year, unsigned& month, unsigned& day) {
   civilFromDays(days, year, month, day);
 }
 
-void formatMonthStart(int64_t epoch, char out[11]) {
-  int year = 0;
-  unsigned month = 0, day = 0;
-  epochToUtcDate(epoch, year, month, day);
-  std::snprintf(out, 11, "%04d-%02u-01", year, month);
-}
-
 void formatUtcDate(int64_t epoch, char out[11]) {
   int year = 0;
   unsigned month = 0, day = 0;
   epochToUtcDate(epoch, year, month, day);
   std::snprintf(out, 11, "%04d-%02u-%02u", year, month, day);
+}
+
+int64_t oneMonthBeforeUtc(int64_t epoch) {
+  int year = 0;
+  unsigned month = 0, day = 0;
+  epochToUtcDate(epoch, year, month, day);
+  if (month == 1) {
+    month = 12;
+    --year;
+  } else {
+    --month;
+  }
+  const unsigned maxDay = daysInMonth(year, month);
+  if (day > maxDay) {
+    day = maxDay;
+  }
+  const int64_t dayNumber = daysFromCivil(year, month, day);
+  const int64_t secOfDay = epoch - floorDiv(epoch, 86400) * 86400;
+  return dayNumber * 86400 + secOfDay;
+}
+
+void periodSummaryDates(int64_t startsAt, int64_t resetsAt, int64_t nowEpoch,
+                        char from[11], char to[11]) {
+  formatUtcDate(startsAt, from);
+  char resetDay[11];
+  char today[11];
+  formatUtcDate(resetsAt - 86400, resetDay);
+  formatUtcDate(nowEpoch, today);
+  if (std::strcmp(today, resetDay) < 0) {
+    std::memcpy(to, today, 11);
+  } else {
+    std::memcpy(to, resetDay, 11);
+  }
 }
 
 void formatMonthDay(int64_t epoch, char* out, size_t outSize) {

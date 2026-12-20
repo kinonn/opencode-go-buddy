@@ -105,20 +105,6 @@ std::string meterLine(const char* label, const GoMeter& meter, int64_t nowEpoch)
   return labelField + " " + pct + " " + padLeft(cd, 8);
 }
 
-std::string costLine(uint64_t costMicroCents, const std::string& requestsText) {
-  const MoneyStyle styles[] = {MoneyStyle::Full, MoneyStyle::Whole, MoneyStyle::Compact};
-  const char* gaps[] = {"  ", " "};
-  for (size_t i = 0; i < 3; ++i) {
-    for (size_t g = 0; g < 2; ++g) {
-      std::string line = "COST " + money(styles[i], costMicroCents) + gaps[g] + "REQ " + requestsText;
-      if (line.size() <= kLineCols) {
-        return line;
-      }
-    }
-  }
-  return clampLine("COST " + money(MoneyStyle::Compact, costMicroCents) + " REQ " + requestsText);
-}
-
 }  // namespace
 
 std::string formatCountdown(int64_t remainingSec) {
@@ -209,61 +195,31 @@ std::vector<std::string> goLines(const GoUsage& usage, int64_t nowEpoch) {
   return lines;
 }
 
-std::vector<std::string> statsLines(const MonthStats& stats) {
-  std::vector<std::string> lines;
-  lines.reserve(2);
-  lines.push_back(costLine(stats.costMicroCents, formatCompact(stats.requests)));
-  lines.push_back(clampLine("TOKENS " + formatCompact(stats.tokens)));
-  return lines;
-}
-
-std::vector<std::string> budgetLines(const Budget& budget, const MonthStats& stats) {
-  const MoneyStyle styles[] = {MoneyStyle::Full, MoneyStyle::Whole, MoneyStyle::Compact};
-  const uint64_t left = budget.leftMicroCents();
+std::vector<std::string> billingLines(const BillingPeriod& period, const UsageStats& stats) {
+  char startBuf[16];
   char resetBuf[16];
-  formatMonthDay(budget.resetsAt, resetBuf, sizeof resetBuf);
-  const std::string reset = resetBuf;
+  formatMonthDay(period.startsAt, startBuf, sizeof startBuf);
+  formatMonthDay(period.resetsAt, resetBuf, sizeof resetBuf);
 
   std::vector<std::string> lines;
-  lines.reserve(5);
+  lines.reserve(4);
+  lines.push_back(clampLine(std::string(startBuf) + " - " + resetBuf));
 
-  std::string line0;
+  const MoneyStyle styles[] = {MoneyStyle::Full, MoneyStyle::Whole, MoneyStyle::Compact};
+  std::string cost;
   for (size_t i = 0; i < 3; ++i) {
-    line0 = "MONTHLY BUDGET " + money(styles[i], budget.limitMicroCents);
-    if (line0.size() <= kLineCols) {
+    cost = "COST " + money(styles[i], stats.costMicroCents);
+    if (cost.size() <= kLineCols) {
       break;
     }
   }
-  lines.push_back(clampLine(line0));
+  lines.push_back(clampLine(cost));
 
-  std::string line1;
-  for (size_t i = 0; i < 3; ++i) {
-    line1 = "LEFT " + money(styles[i], left) + "/" + money(styles[i], budget.limitMicroCents);
-    if (line1.size() <= kLineCols) {
-      break;
-    }
-  }
-  lines.push_back(clampLine(line1));
-
-  std::string line2;
-  bool found = false;
-  for (size_t i = 0; i < 3 && !found; ++i) {
-    line2 = "SPENT " + money(styles[i], budget.spentMicroCents) + " RST " + reset;
-    if (line2.size() <= kLineCols) {
-      found = true;
-    }
-  }
-  for (size_t i = 0; i < 3 && !found; ++i) {
-    line2 = "SPENT " + money(styles[i], budget.spentMicroCents) + " " + reset;
-    if (line2.size() <= kLineCols) {
-      found = true;
-    }
-  }
-  lines.push_back(clampLine(line2));
-
-  const std::vector<std::string> statRows = statsLines(stats);
-  lines.push_back(statRows[0]);
-  lines.push_back(statRows[1]);
+  const std::string exact = std::to_string(static_cast<unsigned long long>(stats.requests));
+  const std::string requests =
+      exact.size() <= kLineCols - 9 ? exact : formatCompact(stats.requests);
+  lines.push_back(clampLine("REQUESTS " + requests));
+  lines.push_back(clampLine("TOKENS " + formatCompact(stats.tokens)));
   return lines;
 }
 

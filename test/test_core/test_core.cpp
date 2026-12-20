@@ -28,19 +28,67 @@ void test_iso8601_utc() {
 }
 
 void test_utc_labels() {
-  char day[8]; char month[11]; char date[11];
+  char day[8]; char date[11];
   formatMonthDay(1799452800, day, sizeof day);   // 2027-01-09T00:00:00Z
   TEST_ASSERT_EQUAL_STRING("JAN 9", day);
   formatMonthDay(1798761600, day, sizeof day);   // 2027-01-01T00:00:00Z
   TEST_ASSERT_EQUAL_STRING("JAN 1", day);
-  formatMonthStart(1797681600, month);           // 2026-12-19T12:00:00Z
-  TEST_ASSERT_EQUAL_STRING("2026-12-01", month);
   formatUtcDate(1797681600, date);               // 2026-12-19T12:00:00Z
   TEST_ASSERT_EQUAL_STRING("2026-12-19", date);
   formatUtcDate(1798761600, date);               // 2027-01-01T00:00:00Z
   TEST_ASSERT_EQUAL_STRING("2027-01-01", date);
   TEST_ASSERT_EQUAL_INT64(0, utcDayNumber(1797724799) - utcDayNumber(1797638400));
   TEST_ASSERT_EQUAL_INT64(1, utcDayNumber(1797724800) - utcDayNumber(1797638400));
+}
+
+void test_one_month_before_utc() {
+  int64_t reset = 0, expected = 0;
+  TEST_ASSERT_TRUE(parseIso8601Utc("2027-01-09T00:00:00Z", reset));
+  TEST_ASSERT_TRUE(parseIso8601Utc("2026-12-09T00:00:00Z", expected));
+  TEST_ASSERT_EQUAL_INT64(expected, oneMonthBeforeUtc(reset));
+
+  TEST_ASSERT_TRUE(parseIso8601Utc("2027-03-31T23:59:59Z", reset));
+  TEST_ASSERT_TRUE(parseIso8601Utc("2027-02-28T23:59:59Z", expected));
+  TEST_ASSERT_EQUAL_INT64(expected, oneMonthBeforeUtc(reset));
+
+  TEST_ASSERT_TRUE(parseIso8601Utc("2027-01-31T00:00:00Z", reset));
+  TEST_ASSERT_TRUE(parseIso8601Utc("2026-12-31T00:00:00Z", expected));
+  TEST_ASSERT_EQUAL_INT64(expected, oneMonthBeforeUtc(reset));
+
+  TEST_ASSERT_TRUE(parseIso8601Utc("2028-03-31T12:00:00Z", reset));
+  TEST_ASSERT_TRUE(parseIso8601Utc("2028-02-29T12:00:00Z", expected));
+  TEST_ASSERT_EQUAL_INT64(expected, oneMonthBeforeUtc(reset));
+
+  TEST_ASSERT_TRUE(parseIso8601Utc("2027-05-31T12:00:00Z", reset));
+  TEST_ASSERT_TRUE(parseIso8601Utc("2027-04-30T12:00:00Z", expected));
+  TEST_ASSERT_EQUAL_INT64(expected, oneMonthBeforeUtc(reset));
+}
+
+void test_period_summary_dates() {
+  int64_t start = 0, reset = 0, now = 0;
+  TEST_ASSERT_TRUE(parseIso8601Utc("2026-12-09T00:00:00Z", start));
+  TEST_ASSERT_TRUE(parseIso8601Utc("2027-01-09T00:00:00Z", reset));
+  char from[11], to[11];
+
+  TEST_ASSERT_TRUE(parseIso8601Utc("2026-12-19T12:00:00Z", now));
+  periodSummaryDates(start, reset, now, from, to);
+  TEST_ASSERT_EQUAL_STRING("2026-12-09", from);
+  TEST_ASSERT_EQUAL_STRING("2026-12-19", to);
+
+  TEST_ASSERT_TRUE(parseIso8601Utc("2027-01-09T05:00:00Z", now));
+  periodSummaryDates(start, reset, now, from, to);
+  TEST_ASSERT_EQUAL_STRING("2026-12-09", from);
+  TEST_ASSERT_EQUAL_STRING("2027-01-08", to);
+
+  TEST_ASSERT_TRUE(parseIso8601Utc("2027-01-10T00:00:00Z", now));
+  periodSummaryDates(start, reset, now, from, to);
+  TEST_ASSERT_EQUAL_STRING("2026-12-09", from);
+  TEST_ASSERT_EQUAL_STRING("2027-01-08", to);
+
+  TEST_ASSERT_TRUE(parseIso8601Utc("2027-01-09T00:00:00Z", reset));
+  TEST_ASSERT_TRUE(parseIso8601Utc("2027-01-08T23:59:59Z", now));
+  periodSummaryDates(start, reset, now, from, to);
+  TEST_ASSERT_EQUAL_STRING("2027-01-08", to);
 }
 
 static void assertLine(const std::string& expected, const std::string& actual) {
@@ -90,23 +138,17 @@ void test_go_lines() {
   assertLine("MONTHLY  1%    20d17h", lines[3]);
 }
 
-void test_budget_lines() {
-  Budget b;
-  b.available = true;
-  b.limitMicroCents = 5000000000ULL;
-  b.spentMicroCents = 0;
-  b.resetsAt = 1798761600;
-  MonthStats s;
-  s.costMicroCents = 1234000000;
-  s.requests = 91;
-  s.tokens = 5678901;
-  const std::vector<std::string> lines = budgetLines(b, s);
-  TEST_ASSERT_EQUAL_UINT(5, lines.size());
-  assertLine("MONTHLY BUDGET $50.00", lines[0]);
-  assertLine("LEFT $50.00/$50.00", lines[1]);
-  assertLine("SPENT $0.00 RST JAN 1", lines[2]);
-  assertLine("COST $12.34  REQ 4321", lines[3]);
-  assertLine("TOKENS 5.7M", lines[4]);
+void test_billing_lines() {
+  BillingPeriod p;
+  TEST_ASSERT_TRUE(parseIso8601Utc("2026-12-09T00:00:00Z", p.startsAt));
+  TEST_ASSERT_TRUE(parseIso8601Utc("2027-01-09T00:00:00Z", p.resetsAt));
+  const UsageStats s(1234000000, 4321, 5678901);
+  const std::vector<std::string> lines = billingLines(p, s);
+  TEST_ASSERT_EQUAL_UINT(4, lines.size());
+  assertLine("DEC 9 - JAN 9", lines[0]);
+  assertLine("COST $12.34", lines[1]);
+  assertLine("REQUESTS 91", lines[2]);
+  assertLine("TOKENS 5.7M", lines[3]);
 }
 
 void test_lines_fit_edges() {
@@ -123,36 +165,35 @@ void test_lines_fit_edges() {
     TEST_ASSERT_TRUE(it->size() <= kLineCols);
   }
 
-  Budget b;
-  b.available = true;
-  b.limitMicroCents = 50000000000ULL;   // $500.00
-  b.spentMicroCents = 25000000000ULL;   // $250.00
-  b.resetsAt = 1798761600;
-  MonthStats zero;
-  std::vector<std::string> b500 = budgetLines(b, zero);
-  assertLine("MONTHLY BUDGET $500", b500[0]);
-  assertLine("LEFT $250.00/$500.00", b500[1]);
-  assertLine("SPENT $250 RST JAN 1", b500[2]);
-  assertLine("COST $0.00  REQ 0", b500[3]);
-  assertLine("TOKENS 0", b500[4]);
+  BillingPeriod p;
+  TEST_ASSERT_TRUE(parseIso8601Utc("2026-12-09T00:00:00Z", p.startsAt));
+  TEST_ASSERT_TRUE(parseIso8601Utc("2027-01-09T00:00:00Z", p.resetsAt));
+  UsageStats zero;
+  std::vector<std::string> z = billingLines(p, zero);
+  TEST_ASSERT_EQUAL_UINT(4, z.size());
+  assertLine("DEC 9 - JAN 9", z[0]);
+  assertLine("COST $0.00", z[1]);
+  assertLine("REQUESTS 0", z[2]);
+  assertLine("TOKENS 0", z[3]);
 
-  b.limitMicroCents = 5000000000ULL;
-  b.spentMicroCents = 0;
-  MonthStats tiny;
-  tiny.costMicroCents = 1;
-  tiny.requests = 1250;
-  tiny.tokens = 999950;
-  std::vector<std::string> bt = budgetLines(b, tiny);
+  UsageStats tiny(1, 1250, 999950);
+  std::vector<std::string> bt = billingLines(p, tiny);
   for (std::vector<std::string>::const_iterator it = bt.begin(); it != bt.end(); ++it) {
     TEST_ASSERT_TRUE(it->size() <= kLineCols);
   }
-  assertLine("COST <$0.01  REQ 1.3K", bt[3]);
-  assertLine("TOKENS 1M", bt[4]);
+  assertLine("COST <$0.01", bt[1]);
+  assertLine("REQUESTS 1250", bt[2]);
+  assertLine("TOKENS 1M", bt[3]);
 
-  const std::vector<std::string> stats = statsLines(tiny);
-  TEST_ASSERT_EQUAL_UINT(2, stats.size());
-  assertLine("COST <$0.01  REQ 1.3K", stats[0]);
-  assertLine("TOKENS 1M", stats[1]);
+  UsageStats thousands(1234000000, 9999, 5678901);
+  std::vector<std::string> k = billingLines(p, thousands);
+  assertLine("REQUESTS 9999", k[2]);
+
+  UsageStats huge(123456000000ULL, 9999999999999ULL, 123456789012345ULL);
+  std::vector<std::string> h = billingLines(p, huge);
+  for (std::vector<std::string>::const_iterator it = h.begin(); it != h.end(); ++it) {
+    TEST_ASSERT_TRUE(it->size() <= kLineCols);
+  }
 }
 
 void test_parse_go_usage_json() {
@@ -187,7 +228,7 @@ void test_parse_usage_summary_json() {
       "\"totalCacheWrite1hTokens\":3,\"totalCostMicroCents\":1234000000,"
       "\"services\":[{\"service\":\"inference\",\"totalRequests\":1,\"totalCostMicroCents\":2}],"
       "\"comparison\":{\"current\":{\"totalCostMicroCents\":999,\"totalTokens\":999}}}";
-  MonthStats s;
+  UsageStats s;
   TEST_ASSERT_TRUE(parseUsageSummaryJson(json, s) == ParseStatus::Ok);
   TEST_ASSERT_EQUAL_UINT64(4321, s.requests);
   TEST_ASSERT_EQUAL_UINT64(1234000000, s.costMicroCents);
@@ -208,7 +249,7 @@ void test_parse_usage_summary_json() {
   TEST_ASSERT_EQUAL_UINT64(5000000000ULL, s.costMicroCents);
   TEST_ASSERT_EQUAL_UINT64(3000000000ULL, s.tokens);
 
-  const MonthStats before = s;
+  const UsageStats before = s;
   TEST_ASSERT_TRUE(parseUsageSummaryJson("{\"totalCostMicroCents\":1}", s) == ParseStatus::Invalid);
   TEST_ASSERT_TRUE(parseUsageSummaryJson(
       "{\"totalRequests\":1,\"totalCostMicroCents\":1,\"totalInputTokens\":-1}", s) ==
@@ -245,85 +286,20 @@ void test_parse_identity_json() {
       "{\"workspace\":{\"id\":\"wrk_1\"},\"credential\":{\"kind\":\"personal_key\"}}", info));
 }
 
-void test_parse_current_budgets_json() {
-  Budget b;
-  const char* one =
-      "[{\"ruleID\":\"rule_1\",\"limitDollars\":50,\"spentDollars\":12.34,"
-      "\"coverage\":\"all\",\"per\":\"set\",\"resetsAt\":\"2027-01-01T00:00:00.000Z\"}]";
-  TEST_ASSERT_TRUE(parseCurrentBudgetsJson(one, b) == ParseStatus::Ok);
-  TEST_ASSERT_TRUE(b.available);
-  TEST_ASSERT_EQUAL_UINT64(5000000000ULL, b.limitMicroCents);
-  TEST_ASSERT_EQUAL_UINT64(1234000000ULL, b.spentMicroCents);
-  TEST_ASSERT_EQUAL_INT64(1798761600, b.resetsAt);
-  TEST_ASSERT_EQUAL_UINT64(3766000000ULL, b.leftMicroCents());
-
-  const char* several =
-      "[{\"limitDollars\":100,\"spentDollars\":10,\"coverage\":\"all\",\"resetsAt\":\"2027-01-01T00:00:00Z\"},"
-      "{\"limitDollars\":5,\"spentDollars\":4,\"coverage\":\"models\",\"resetsAt\":\"2027-01-01T00:00:00Z\"},"
-      "{\"limitDollars\":50,\"spentDollars\":49.5,\"coverage\":\"all\",\"resetsAt\":\"2027-01-01T00:00:00Z\"}]";
-  TEST_ASSERT_TRUE(parseCurrentBudgetsJson(several, b) == ParseStatus::Ok);
-  TEST_ASSERT_EQUAL_UINT64(5000000000ULL, b.limitMicroCents);
-  TEST_ASSERT_EQUAL_UINT64(4950000000ULL, b.spentMicroCents);
-
-  const char* noAll =
-      "[{\"limitDollars\":20,\"spentDollars\":5,\"coverage\":\"models\",\"resetsAt\":\"2027-01-01T00:00:00Z\"}]";
-  TEST_ASSERT_TRUE(parseCurrentBudgetsJson(noAll, b) == ParseStatus::Ok);
-  TEST_ASSERT_EQUAL_UINT64(1500000000ULL, b.leftMicroCents());
-
-  TEST_ASSERT_TRUE(parseCurrentBudgetsJson("[]", b) == ParseStatus::Unavailable);
-  TEST_ASSERT_TRUE(parseCurrentBudgetsJson("{}", b) == ParseStatus::Invalid);
-  TEST_ASSERT_TRUE(parseCurrentBudgetsJson("[{\"limitDollars\":-1,\"spentDollars\":0,"
-                                           "\"resetsAt\":\"2027-01-01T00:00:00Z\"}]", b) ==
-                   ParseStatus::Invalid);
-  TEST_ASSERT_TRUE(parseCurrentBudgetsJson("[{\"limitDollars\":50,\"spentDollars\":0,"
-                                           "\"resetsAt\":\"nope\"}]", b) == ParseStatus::Invalid);
-}
-
-void test_parse_member_budgets_json() {
-  Budget b;
-  const char* ok =
-      "[{\"user_id\":\"user_other\",\"limit_micro_cents\":\"1000000000\","
-      "\"spent_micro_cents\":\"5\",\"resets_at\":\"2027-01-01T00:00:00Z\"},"
-      "{\"user_id\":\"user_me\",\"limit_micro_cents\":\"5000000000\","
-      "\"spent_micro_cents\":\"0\",\"exceeded\":false,\"resets_at\":\"2027-01-01T00:00:00.000Z\"}]";
-  TEST_ASSERT_TRUE(parseMemberBudgetsJson(ok, "user_me", b) == ParseStatus::Ok);
-  TEST_ASSERT_EQUAL_UINT64(5000000000ULL, b.limitMicroCents);
-  TEST_ASSERT_EQUAL_UINT64(0, b.spentMicroCents);
-  TEST_ASSERT_EQUAL_INT64(1798761600, b.resetsAt);
-
-  const char* noLimit =
-      "[{\"user_id\":\"user_me\",\"limit_micro_cents\":null,"
-      "\"spent_micro_cents\":\"0\",\"resets_at\":\"2027-01-01T00:00:00Z\"}]";
-  TEST_ASSERT_TRUE(parseMemberBudgetsJson(noLimit, "user_me", b) == ParseStatus::Unavailable);
-  TEST_ASSERT_TRUE(parseMemberBudgetsJson(ok, "user_missing", b) == ParseStatus::Unavailable);
-
-  const char* bad =
-      "[{\"user_id\":\"user_me\",\"limit_micro_cents\":\"5x\","
-      "\"spent_micro_cents\":\"0\",\"resets_at\":\"2027-01-01T00:00:00Z\"}]";
-  TEST_ASSERT_TRUE(parseMemberBudgetsJson(bad, "user_me", b) == ParseStatus::Invalid);
-  TEST_ASSERT_TRUE(parseMemberBudgetsJson("nope", "user_me", b) == ParseStatus::Invalid);
-}
-
 void test_json_parsers_with_large_unrelated_fields() {
   std::string noise;
   for (int i = 0; i < 300; ++i) {
     if (i > 0) noise += ",";
     noise += "{\"models\":[\"m1\",\"m2\"],\"note\":\"unrelated payload data that filters should drop\"}";
   }
-  const std::string payload =
-      "[{\"user_id\":\"user_other\",\"limit_micro_cents\":\"1\",\"noise\":[" + noise + "]},"
-      "{\"user_id\":\"user_me\",\"limit_micro_cents\":\"5000000000\","
-      "\"spent_micro_cents\":\"0\",\"resets_at\":\"2027-01-01T00:00:00Z\",\"noise\":[" + noise + "]}]";
-  Budget b;
-  TEST_ASSERT_TRUE(parseMemberBudgetsJson(payload.c_str(), "user_me", b) == ParseStatus::Ok);
-  TEST_ASSERT_EQUAL_UINT64(5000000000ULL, b.limitMicroCents);
-  TEST_ASSERT_EQUAL_INT64(1798761600, b.resetsAt);
-
-  const std::string budgets =
-      "[{\"limitDollars\":50,\"spentDollars\":0,\"coverage\":\"all\","
-      "\"resetsAt\":\"2027-01-01T00:00:00Z\",\"noise\":[" + noise + "]}]";
-  TEST_ASSERT_TRUE(parseCurrentBudgetsJson(budgets.c_str(), b) == ParseStatus::Ok);
-  TEST_ASSERT_EQUAL_UINT64(5000000000ULL, b.limitMicroCents);
+  const std::string summary =
+      "{\"totalRequests\":4321,\"totalCostMicroCents\":1234000000,\"totalInputTokens\":100,"
+      "\"noise\":[" + noise + "]}";
+  UsageStats s;
+  TEST_ASSERT_TRUE(parseUsageSummaryJson(summary.c_str(), s) == ParseStatus::Ok);
+  TEST_ASSERT_EQUAL_UINT64(4321, s.requests);
+  TEST_ASSERT_EQUAL_UINT64(1234000000, s.costMicroCents);
+  TEST_ASSERT_EQUAL_UINT64(100, s.tokens);
 }
 
 void test_touch_logic() {
@@ -489,15 +465,15 @@ int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_iso8601_utc);
   RUN_TEST(test_utc_labels);
+  RUN_TEST(test_one_month_before_utc);
+  RUN_TEST(test_period_summary_dates);
   RUN_TEST(test_scalar_formats);
   RUN_TEST(test_go_lines);
-  RUN_TEST(test_budget_lines);
+  RUN_TEST(test_billing_lines);
   RUN_TEST(test_lines_fit_edges);
   RUN_TEST(test_parse_go_usage_json);
   RUN_TEST(test_parse_usage_summary_json);
   RUN_TEST(test_parse_identity_json);
-  RUN_TEST(test_parse_current_budgets_json);
-  RUN_TEST(test_parse_member_budgets_json);
   RUN_TEST(test_json_parsers_with_large_unrelated_fields);
   RUN_TEST(test_touch_logic);
   RUN_TEST(test_setup_form_merge_and_escape);

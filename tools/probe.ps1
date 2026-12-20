@@ -55,9 +55,22 @@ function To-Num {
     return [int64]$Value
 }
 
+function To-UtcDateTime {
+    param($Value)
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [DateTime]) { return $Value.ToUniversalTime() }
+    if ($Value -is [DateTimeOffset]) { return $Value.UtcDateTime }
+    try {
+        return [DateTimeOffset]::Parse([string]$Value, [Globalization.CultureInfo]::InvariantCulture).UtcDateTime
+    } catch {
+        return $null
+    }
+}
+
 Write-Host '== [1] Go usage =='
 $go = Invoke-Capture -Uri 'https://opencode.ai/inference/go/v1/usage' -Headers @{ Authorization = "Bearer $goKey" }
 Write-Host ("HTTP " + $go.Status)
+$goResetAt = $null
 if ($go.Status -eq 200) {
     try {
         $u = (Body-Text $go.Body) | ConvertFrom-Json
@@ -65,6 +78,7 @@ if ($go.Status -eq 200) {
             $m = $u.usage.$name
             Write-Host ("  {0,-8} status={1} percent={2} resetsAt={3}" -f $name, $m.status, $m.percent, $m.resetsAt)
         }
+        $goResetAt = To-UtcDateTime $u.usage.monthly.resetsAt
     } catch {
         Write-Host ("  parse error: " + $_.Exception.Message)
     }
@@ -94,17 +108,23 @@ if ($me.Status -eq 200) {
 }
 
 Write-Host ''
-Write-Host '== [3] Console usage summary (month-to-date UTC, legacy keys included) =='
-if (-not [string]::IsNullOrEmpty($userId)) {
+Write-Host '== [3] Go billing period and usage summary (current period, legacy keys included) =='
+if ([string]::IsNullOrEmpty($userId) -or $null -eq $goResetAt) {
+    Write-Host 'Skipped (need /api/v2/me user id and Go monthly resetsAt).'
+} else {
     $enc = [uri]::EscapeDataString($userId)
-    $now = [DateTime]::UtcNow
-    $monthStart = $now.ToString('yyyy-MM-01')
-    $todayDate = $now.ToString('yyyy-MM-dd')
-    $url = "https://opencode.ai/console/api/usage/summary?range=30d&from=$monthStart&to=$todayDate&userId=$enc&includeLegacyKeys=true"
     $sumHeaders = @{ Authorization = "Bearer $consoleKey" }
     if (-not [string]::IsNullOrEmpty($workspaceId)) { $sumHeaders['x-org-id'] = $workspaceId }
+    $now = [DateTime]::UtcNow
+    $periodStart = $goResetAt.AddMonths(-1)
+    $from = $periodStart.ToString('yyyy-MM-dd')
+    $resetDay = $goResetAt.AddDays(-1).ToString('yyyy-MM-dd')
+    $todayDate = $now.ToString('yyyy-MM-dd')
+    if ($todayDate -lt $resetDay) { $to = $todayDate } else { $to = $resetDay }
+    Write-Host ("  period start={0} resets={1}" -f $periodStart.ToString('yyyy-MM-ddTHH:mm:ssZ'), $goResetAt.ToString('yyyy-MM-ddTHH:mm:ssZ'))
+    $url = "https://opencode.ai/console/api/usage/summary?range=30d&from=$from&to=$to&userId=$enc&includeLegacyKeys=true"
     $sm = Invoke-Capture -Uri $url -Headers $sumHeaders
-    Write-Host ("HTTP " + $sm.Status)
+    Write-Host ("usage/summary HTTP " + $sm.Status)
     if ($sm.Status -eq 200) {
         try {
             $j = (Body-Text $sm.Body) | ConvertFrom-Json
@@ -112,54 +132,9 @@ if (-not [string]::IsNullOrEmpty($userId)) {
             $tokens = (To-Num $j.totalInputTokens) + (To-Num $j.totalOutputTokens) + (To-Num $j.totalCacheReadTokens) + (To-Num $j.totalCacheWrite5mTokens) + (To-Num $j.totalCacheWrite1hTokens)
             $cost = 0.0
             if ($null -ne $j.totalCostMicroCents) { $cost = [double]$j.totalCostMicroCents / 100000000.0 }
-            Write-Host ("  {0}..{1}: cost=`${2:F2} requests={3} tokens={4}" -f $monthStart, $todayDate, $cost, $requests, $tokens)
-            Write-Host '  Match against Console My usage with ?range=mtd (This month). Without ?range= it shows Today instead.'
+            Write-Host ("  {0}..{1}: cost=`${2:F2} requests={3} tokens={4}" -f $from, $to, $cost, $requests, $tokens)
         } catch {
-            Write-Host ("  parse error: " + $_.Exception.Message)
+            Write-Host ("  summary parse error: " + $_.Exception.Message)
         }
-    }
-} else {
-    Write-Host 'Skipped (no user id from /api/v2/me).'
-}
-
-Write-Host ''
-Write-Host '== [4] Console current budgets (internal endpoint) =='
-$cbHeaders = @{ Authorization = "Bearer $consoleKey" }
-if (-not [string]::IsNullOrEmpty($workspaceId)) { $cbHeaders['x-org-id'] = $workspaceId }
-$cb = Invoke-Capture -Uri 'https://opencode.ai/console/api/policies/current-budgets' -Headers $cbHeaders
-Write-Host ("HTTP " + $cb.Status)
-if ($cb.Status -eq 200) {
-    try {
-        $parsed = (Body-Text $cb.Body) | ConvertFrom-Json
-        $items = @()
-        if ($null -ne $parsed) { $items = @($parsed) }
-        if ($items.Count -eq 0) { Write-Host '  (empty array)' }
-        foreach ($b in $items) {
-            Write-Host ("  limitDollars={0} spentDollars={1} resetsAt={2} coverage={3} per={4} shared={5}" -f $b.limitDollars, $b.spentDollars, $b.resetsAt, $b.coverage, $b.per, $b.shared)
-        }
-    } catch {
-        Write-Host ("  parse error: " + $_.Exception.Message)
-    }
-}
-
-Write-Host ''
-Write-Host '== [5] Member budgets (public v2 endpoint, deprecated) =='
-$mb = Invoke-Capture -Uri 'https://opencode.ai/console/api/v2/budgets/members' -Headers @{ Authorization = "Bearer $consoleKey" }
-Write-Host ("HTTP " + $mb.Status)
-if ($mb.Status -eq 200) {
-    try {
-        $parsed = (Body-Text $mb.Body) | ConvertFrom-Json
-        $items = @()
-        if ($null -ne $parsed) { $items = @($parsed) }
-        $found = $false
-        foreach ($row in $items) {
-            if ([string]$row.user_id -eq [string]$userId) {
-                $found = $true
-                Write-Host ("  user_id={0} limit_micro_cents={1} spent_micro_cents={2} exceeded={3} resets_at={4}" -f $row.user_id, $row.limit_micro_cents, $row.spent_micro_cents, $row.exceeded, $row.resets_at)
-            }
-        }
-        if (-not $found) { Write-Host '  no entry for the caller user id' }
-    } catch {
-        Write-Host ("  parse error: " + $_.Exception.Message)
     }
 }

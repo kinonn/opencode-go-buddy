@@ -27,8 +27,7 @@ constexpr uint32_t kNtpWaitMs = 15000;
 constexpr time_t kMinValidTime = 1700000000;
 constexpr time_t kNtpResyncSec = 6 * 3600;
 
-enum class Page { Go, Budget };
-enum class BudgetState { Unknown, Available, Unavailable };
+enum class Page { Go, Billing };
 
 struct AppState {
   AppConfig cfg;
@@ -46,12 +45,10 @@ struct AppState {
   uint32_t nextGoAt = 0;
   uint32_t goIntervalMs = kGoBaseMs;
 
-  gobuddy::MonthStats stats;
+  gobuddy::BillingPeriod period;
+  gobuddy::UsageStats stats;
   bool haveStats = false;
   bool statsTransient = false;
-  gobuddy::Budget budget;
-  BudgetState budgetState = BudgetState::Unknown;
-  bool budgetTransient = false;
   bool consoleAuth = false;
   int consoleAuthCode = 0;
   uint32_t nextConsoleAt = 0;
@@ -96,8 +93,8 @@ GoView makeGoView(time_t now) {
   return view;
 }
 
-BudgetView makeBudgetView() {
-  BudgetView view;
+BillingView makeBillingView() {
+  BillingView view;
   if (app.consoleAuth) {
     view.kind = PageViewKind::AuthError;
     view.authCode = app.consoleAuthCode;
@@ -105,19 +102,13 @@ BudgetView makeBudgetView() {
   }
   if (!app.haveStats) {
     view.kind = PageViewKind::Message;
-    view.message = (app.statsTransient || app.budgetTransient)
-                       ? "CONSOLE DATA\nUNAVAILABLE"
-                       : "FETCHING DATA...";
+    view.message = app.statsTransient ? "CONSOLE DATA\nUNAVAILABLE" : "FETCHING DATA...";
     return view;
   }
+  view.kind = PageViewKind::Data;
+  view.period = app.period;
   view.stats = app.stats;
-  if (app.budgetState == BudgetState::Available) {
-    view.kind = PageViewKind::Data;
-    view.budget = app.budget;
-  } else {
-    view.kind = PageViewKind::Unavailable;
-  }
-  view.stale = app.statsTransient || app.budgetTransient;
+  view.stale = app.statsTransient;
   return view;
 }
 
@@ -126,7 +117,7 @@ void renderCurrentPage() {
   if (app.page == Page::Go) {
     uiRenderGo(makeGoView(now));
   } else {
-    uiRenderBudget(makeBudgetView());
+    uiRenderBilling(makeBillingView());
   }
 }
 
@@ -235,21 +226,30 @@ void pollConsole(uint32_t ms, time_t now) {
     }
   }
 
-  char monthStart[11];
-  char today[11];
-  gobuddy::formatMonthStart(static_cast<int64_t>(now), monthStart);
-  gobuddy::formatUtcDate(static_cast<int64_t>(now), today);
-  gobuddy::MonthStats freshStats;
+  if (!app.haveGo) {
+    // The Go monthly meter reset anchors the billing period.
+    app.statsTransient = true;
+    app.nextConsoleAt = ms + 5000;
+    app.dirty = true;
+    return;
+  }
+
+  const gobuddy::BillingPeriod freshPeriod(
+      gobuddy::oneMonthBeforeUtc(app.goUsage.monthly.resetsAt), app.goUsage.monthly.resetsAt);
+  char from[11];
+  char to[11];
+  gobuddy::periodSummaryDates(freshPeriod.startsAt, freshPeriod.resetsAt,
+                              static_cast<int64_t>(now), from, to);
+  gobuddy::UsageStats freshStats;
   const ApiResult statsResult =
-      fetchMonthStats(app.cfg, app.workspaceId, app.userId, monthStart, today, freshStats);
-  bool statsAuth = false;
+      fetchPeriodStats(app.cfg, app.workspaceId, app.userId, from, to, freshStats);
   if (statsResult.status == ApiStatus::Ok) {
+    app.period = freshPeriod;
     app.stats = freshStats;
     app.haveStats = true;
     app.statsTransient = false;
     Serial.println("[console] stats ok");
   } else if (statsResult.status == ApiStatus::Auth) {
-    statsAuth = true;
     roundAuth = true;
     roundAuthCode = statsResult.code;
     Serial.printf("[console] stats auth error (%d)\n", statsResult.code);
@@ -257,29 +257,6 @@ void pollConsole(uint32_t ms, time_t now) {
     app.statsTransient = true;
     roundTransient = true;
     Serial.println("[console] stats transient failure");
-  }
-
-  if (!statsAuth) {
-    gobuddy::Budget freshBudget;
-    const ApiResult budgetResult = fetchBudget(app.cfg, app.workspaceId, app.userId, freshBudget);
-    if (budgetResult.status == ApiStatus::Ok) {
-      app.budget = freshBudget;
-      app.budgetState = BudgetState::Available;
-      app.budgetTransient = false;
-      Serial.println("[console] budget ok");
-    } else if (budgetResult.status == ApiStatus::Unavailable) {
-      app.budgetState = BudgetState::Unavailable;
-      app.budgetTransient = false;
-      Serial.println("[console] budget unavailable");
-    } else if (budgetResult.status == ApiStatus::Auth) {
-      roundAuth = true;
-      roundAuthCode = budgetResult.code;
-      Serial.printf("[console] budget auth error (%d)\n", budgetResult.code);
-    } else {
-      app.budgetTransient = true;
-      roundTransient = true;
-      Serial.println("[console] budget transient failure");
-    }
   }
 
   finishConsoleRound(ms, roundAuth, roundAuthCode, roundTransient);
@@ -348,7 +325,7 @@ void loop() {
   if (touchEvent == gobuddy::TouchLogic::Event::OpenSetup) {
     startSetupPortal();
   } else if (touchEvent == gobuddy::TouchLogic::Event::Tap) {
-    app.page = app.page == Page::Go ? Page::Budget : Page::Go;
+    app.page = app.page == Page::Go ? Page::Billing : Page::Go;
     app.dirty = true;
   }
 

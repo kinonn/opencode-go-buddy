@@ -160,7 +160,6 @@ void uiRenderGo(const GoView& view) {
     case PageViewKind::AuthError:
       drawAuthError(true, view.authCode);
       break;
-    case PageViewKind::Unavailable:
     case PageViewKind::Message:
       drawMessageBlock(view.message);
       break;
@@ -168,37 +167,16 @@ void uiRenderGo(const GoView& view) {
   endFrame();
 }
 
-void uiRenderBudget(const BudgetView& view) {
+void uiRenderBilling(const BillingView& view) {
   beginFrame();
   switch (view.kind) {
     case PageViewKind::Data: {
-      const std::vector<std::string> lines = gobuddy::budgetLines(view.budget, view.stats);
-      if (lines.size() >= 5) {
+      const std::vector<std::string> lines = gobuddy::billingLines(view.period, view.stats);
+      if (lines.size() >= 4) {
         drawLeft(lines[0], 0);
-        drawLeft(lines[1], 9);
-        double fraction = 1.0;
-        if (view.budget.limitMicroCents > 0) {
-          fraction = static_cast<double>(view.budget.spentMicroCents) /
-                     static_cast<double>(view.budget.limitMicroCents);
-        }
-        drawBar(2, 18, 124, 6, fraction);
-        drawLeft(lines[2], 26);
-        drawLeft(lines[3], 35);
-        drawLeft(lines[4], 44);
-      }
-      if (view.stale) {
-        drawStaleMarker();
-      }
-      break;
-    }
-    case PageViewKind::Unavailable: {
-      drawLeft("MONTHLY BUDGET N/A", 0);
-      drawLeft("BUDGET UNAVAILABLE", 9);
-      drawBar(2, 18, 124, 6, 0.0);
-      const std::vector<std::string> stats = gobuddy::statsLines(view.stats);
-      if (stats.size() >= 2) {
-        drawLeft(stats[0], 35);
-        drawLeft(stats[1], 44);
+        drawLeft(lines[1], 15);
+        drawLeft(lines[2], 28);
+        drawLeft(lines[3], 41);
       }
       if (view.stale) {
         drawStaleMarker();

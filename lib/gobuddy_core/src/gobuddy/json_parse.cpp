@@ -42,20 +42,6 @@ bool readIso(JsonVariantConst value, int64_t& out) {
   return text != nullptr && parseIso8601Utc(text, out);
 }
 
-bool dollarsToMicrocents(double dollars, uint64_t& out) {
-  if (!std::isfinite(dollars) || dollars < 0.0 || dollars > 9.0e10) {
-    return false;
-  }
-  // Budget dollars carry at most cents; round to cents first so float/double
-  // representation noise (e.g. 12.34 * 1e8) cannot leak into microcents.
-  const long long cents = std::llround(dollars * 100.0);
-  if (cents < 0) {
-    return false;
-  }
-  out = static_cast<uint64_t>(cents) * 1000000ULL;
-  return true;
-}
-
 bool parseUintString(const char* text, uint64_t& out) {
   if (text == nullptr || *text == '\0') {
     return false;
@@ -187,113 +173,7 @@ bool parseIdentityJson(const char* json, IdentityInfo& out) {
   return true;
 }
 
-ParseStatus parseCurrentBudgetsJson(const char* json, Budget& out) {
-  if (json == nullptr) {
-    return ParseStatus::Invalid;
-  }
-  JsonDocument doc;
-  JsonDocument filter;
-  filter[0]["limitDollars"] = true;
-  filter[0]["spentDollars"] = true;
-  filter[0]["resetsAt"] = true;
-  filter[0]["coverage"] = true;
-  if (deserializeJson(doc, json, DeserializationOption::Filter(filter)) || !doc.is<JsonArrayConst>()) {
-    return ParseStatus::Invalid;
-  }
-  JsonArrayConst items = doc.as<JsonArrayConst>();
-  if (items.size() == 0) {
-    return ParseStatus::Unavailable;
-  }
-
-  bool haveAny = false;
-  bool haveAll = false;
-  Budget bestAny;
-  Budget bestAll;
-  uint64_t leftAny = 0;
-  uint64_t leftAll = 0;
-
-  for (JsonVariantConst itemVar : items) {
-    JsonObjectConst item = itemVar.as<JsonObjectConst>();
-    if (item.isNull()) {
-      continue;
-    }
-    double limitDollars = 0.0;
-    double spentDollars = 0.0;
-    uint64_t limitMicro = 0;
-    uint64_t spentMicro = 0;
-    int64_t resetsAt = 0;
-    if (!readNumber(item["limitDollars"], limitDollars) ||
-        !readNumber(item["spentDollars"], spentDollars) ||
-        !dollarsToMicrocents(limitDollars, limitMicro) ||
-        !dollarsToMicrocents(spentDollars, spentMicro) || !readIso(item["resetsAt"], resetsAt)) {
-      continue;
-    }
-    const Budget candidate(true, limitMicro, spentMicro, resetsAt);
-    const uint64_t left = candidate.leftMicroCents();
-    if (!haveAny || left < leftAny) {
-      bestAny = candidate;
-      leftAny = left;
-      haveAny = true;
-    }
-    std::string coverage;
-    const bool coversAll = readString(item["coverage"], coverage) && coverage == "all";
-    if (coversAll && (!haveAll || left < leftAll)) {
-      bestAll = candidate;
-      leftAll = left;
-      haveAll = true;
-    }
-  }
-
-  if (!haveAny) {
-    return ParseStatus::Invalid;
-  }
-  out = haveAll ? bestAll : bestAny;
-  return ParseStatus::Ok;
-}
-
-ParseStatus parseMemberBudgetsJson(const char* json, const std::string& userId, Budget& out) {
-  if (json == nullptr) {
-    return ParseStatus::Invalid;
-  }
-  JsonDocument doc;
-  JsonDocument filter;
-  filter[0]["user_id"] = true;
-  filter[0]["limit_micro_cents"] = true;
-  filter[0]["spent_micro_cents"] = true;
-  filter[0]["resets_at"] = true;
-  if (deserializeJson(doc, json, DeserializationOption::Filter(filter)) || !doc.is<JsonArrayConst>()) {
-    return ParseStatus::Invalid;
-  }
-  for (JsonVariantConst itemVar : doc.as<JsonArrayConst>()) {
-    JsonObjectConst item = itemVar.as<JsonObjectConst>();
-    if (item.isNull()) {
-      continue;
-    }
-    std::string rowUser;
-    if (!readString(item["user_id"], rowUser) || rowUser != userId) {
-      continue;
-    }
-    JsonVariantConst limitVar = item["limit_micro_cents"];
-    if (limitVar.isNull()) {
-      return ParseStatus::Unavailable;
-    }
-    uint64_t limit = 0;
-    uint64_t spent = 0;
-    int64_t resetsAt = 0;
-    if (!limitVar.is<const char*>() ||
-        !parseUintString(limitVar.as<const char*>(), limit) ||
-        !item["spent_micro_cents"].is<const char*>() ||
-        !parseUintString(item["spent_micro_cents"].as<const char*>(), spent) ||
-        !readIso(item["resets_at"], resetsAt)) {
-      return ParseStatus::Invalid;
-    }
-    out = Budget(true, limit, spent, resetsAt);
-    return ParseStatus::Ok;
-  }
-  return ParseStatus::Unavailable;
-}
-
-ParseStatus parseUsageSummaryJson(const char* json, MonthStats& out) {
+ParseStatus parseUsageSummaryJson(const char* json, UsageStats& out) {
   if (json == nullptr) {
     return ParseStatus::Invalid;
   }
@@ -333,7 +213,7 @@ ParseStatus parseUsageSummaryJson(const char* json, MonthStats& out) {
     }
     tokens += part;
   }
-  out = MonthStats(cost, requests, tokens);
+  out = UsageStats(cost, requests, tokens);
   return ParseStatus::Ok;
 }
 

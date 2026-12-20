@@ -4,7 +4,7 @@
 
 #include <gobuddy/model.h>
 
-enum class PageViewKind { Data, AuthError, Unavailable, Message };
+enum class PageViewKind { Data, AuthError, Message };
 
 struct GoView {
   PageViewKind kind = PageViewKind::Message;
@@ -15,10 +15,10 @@ struct GoView {
   const char* message = "";
 };
 
-struct BudgetView {
+struct BillingView {
   PageViewKind kind = PageViewKind::Message;
-  gobuddy::Budget budget{};
-  gobuddy::MonthStats stats{};
+  gobuddy::BillingPeriod period{};
+  gobuddy::UsageStats stats{};
   bool stale = false;
   int authCode = 0;
   const char* message = "";
@@ -26,5 +26,5 @@ struct BudgetView {
 
 bool uiBegin();
 void uiRenderGo(const GoView& view);
-void uiRenderBudget(const BudgetView& view);
+void uiRenderBilling(const BillingView& view);
 void uiShowSetup();

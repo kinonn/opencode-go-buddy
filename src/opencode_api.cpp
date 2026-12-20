@@ -11,8 +11,6 @@ namespace {
 const char* const kGoUsageUrl = "https://opencode.ai/inference/go/v1/usage";
 const char* const kMeUrl = "https://opencode.ai/console/api/v2/me";
 const char* const kUsageSummaryUrl = "https://opencode.ai/console/api/usage/summary";
-const char* const kCurrentBudgetsUrl = "https://opencode.ai/console/api/policies/current-budgets";
-const char* const kMemberBudgetsUrl = "https://opencode.ai/console/api/v2/budgets/members";
 
 constexpr size_t kJsonCap = 32768;
 
@@ -74,13 +72,13 @@ ApiResult fetchIdentity(const AppConfig& cfg, std::string& userId, std::string& 
   return ApiResult(ApiStatus::Ok, http.status);
 }
 
-ApiResult fetchMonthStats(const AppConfig& cfg, const std::string& workspaceId,
-                          const std::string& userId, const std::string& monthStart,
-                          const std::string& today, gobuddy::MonthStats& out) {
-  // Same summary query Console's My usage page sends for range=mtd, including
+ApiResult fetchPeriodStats(const AppConfig& cfg, const std::string& workspaceId,
+                           const std::string& userId, const std::string& fromDate,
+                           const std::string& toDate, gobuddy::UsageStats& out) {
+  // Same summary query Console sends for its "This period" range, including
   // legacy keys so Go-subscriber usage is not dropped.
   const std::string url = std::string(kUsageSummaryUrl) + "?range=30d&from=" +
-                          urlEncode(monthStart) + "&to=" + urlEncode(today) +
+                          urlEncode(fromDate) + "&to=" + urlEncode(toDate) +
                           "&userId=" + urlEncode(userId) + "&includeLegacyKeys=true";
   const HttpResult http = httpsGetJson(url, cfg.consoleKey, workspaceId, kJsonCap);
   if (!http.transportOk) {
@@ -89,62 +87,10 @@ ApiResult fetchMonthStats(const AppConfig& cfg, const std::string& workspaceId,
   if (http.status != 200) {
     return ApiResult(classifyHttp(http.status), http.status);
   }
-  gobuddy::MonthStats fresh;
+  gobuddy::UsageStats fresh;
   if (gobuddy::parseUsageSummaryJson(http.body.c_str(), fresh) != gobuddy::ParseStatus::Ok) {
     return ApiResult(ApiStatus::Transient, http.status);
   }
   out = fresh;
   return ApiResult(ApiStatus::Ok, http.status);
-}
-
-ApiResult fetchBudget(const AppConfig& cfg, const std::string& workspaceId,
-                      const std::string& userId, gobuddy::Budget& out) {
-  // Source (a): internal endpoint used by OpenCode's own Usage dialog.
-  const HttpResult internal = httpsGetJson(kCurrentBudgetsUrl, cfg.consoleKey, workspaceId, kJsonCap);
-  if (!internal.transportOk) {
-    return ApiResult(ApiStatus::Transient, 0);
-  }
-  if (internal.status == 401) {
-    return ApiResult(ApiStatus::Auth, internal.status);
-  }
-  if (internal.status == 200) {
-    gobuddy::Budget candidate;
-    const gobuddy::ParseStatus parsed = gobuddy::parseCurrentBudgetsJson(internal.body.c_str(), candidate);
-    if (parsed == gobuddy::ParseStatus::Ok) {
-      out = candidate;
-      return ApiResult(ApiStatus::Ok, internal.status);
-    }
-    if (parsed == gobuddy::ParseStatus::Invalid) {
-      return ApiResult(ApiStatus::Transient, internal.status);
-    }
-    // Unavailable (empty budgets array) -> try the public fallback.
-  } else if (internal.status != 403 && internal.status != 404) {
-    return ApiResult(classifyHttp(internal.status), internal.status);
-  }
-
-  // Source (b): public spec, deprecated member budgets endpoint.
-  const HttpResult member = httpsGetJson(kMemberBudgetsUrl, cfg.consoleKey, "", kJsonCap);
-  if (!member.transportOk) {
-    return ApiResult(ApiStatus::Transient, 0);
-  }
-  if (member.status == 401) {
-    return ApiResult(ApiStatus::Auth, member.status);
-  }
-  if (member.status == 403 || member.status == 404) {
-    return ApiResult(ApiStatus::Unavailable, member.status);
-  }
-  if (member.status != 200) {
-    return ApiResult(classifyHttp(member.status), member.status);
-  }
-  gobuddy::Budget candidate;
-  const gobuddy::ParseStatus parsed =
-      gobuddy::parseMemberBudgetsJson(member.body.c_str(), userId, candidate);
-  if (parsed == gobuddy::ParseStatus::Ok) {
-    out = candidate;
-    return ApiResult(ApiStatus::Ok, member.status);
-  }
-  if (parsed == gobuddy::ParseStatus::Unavailable) {
-    return ApiResult(ApiStatus::Unavailable, member.status);
-  }
-  return ApiResult(ApiStatus::Transient, member.status);
 }
