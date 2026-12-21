@@ -25,10 +25,10 @@ MQTT broker (plain LAN 1883, no auth)
 
 | Page 1 (default) | Page 2 | Page 3 | Page 4 |
 |---|---|---|---|
-| `5-hour  12%     4h49m` + bar | `Period  DEC 9 - JAN 9` | `Dev Laptop 50% $10.00` | `Dev Laptop 50%    50M` |
-| `Weekly  34%     1d12h` + bar | `Cost           $12.34` | `QA Runner  30%  $6.00` | `QA Runner  30%    30M` |
-| `Monthly 56%    20d17h` + bar | `Requests         4321` | `Tablet     15%  $3.00` | `Tablet     15%    15M` |
-|  | `Tokens           5.7M` | `ops: ci ag  5%  $1.00` | `ops: ci ag  5%     5M` |
+| `5-hour  12%     4h49m` + bar | `Period  DEC 9 - JAN 9` | `Dev Laptop 50% $10.00` | `Dev Laptop 50%  50.0M` |
+| `Weekly  34%     1d12h` + bar | `Cost           $12.34` | `QA Runner  30%  $6.00` | `QA Runner  30%  30.0M` |
+| `Monthly 56%    20d17h` + bar | `Requests         4321` | `Tablet     15%  $3.00` | `Tablet     15%  15.0M` |
+|  | `Tokens           5.7M` | `ops: ci ag  5%  $1.00` | `ops: ci ag  5%   5.0M` |
 
 The OLED is a 128×64 monochrome display with a 21×8 character grid.
 
@@ -260,7 +260,7 @@ Dates, resets and month boundaries are **UTC**. Countdowns tick locally from rec
 - **Page 1:** `5-hour`, `Weekly`, `Monthly` with percent used, right-aligned countdowns (`20d17h`, `1d12h`, `4h49m`, `49m`, `<1m`, `now`), and bars filled by used fraction. `rate-limited` is shown as 100%.
 - **Page 2:** `Period`, `Cost`, `Requests`, `Tokens`; `Period` shows UTC billing dates, `Cost` is USD with compact fallback, `Requests` is exact up to 12 digits then compact, and `Tokens` is compact. `<$0.01` shows for positive sub-cent costs.
 - **Page 3:** five rows per page, sorted by cost descending, formatted as `name share% cost` in 21 columns. Names truncate to 10 characters, zero-cost keys are omitted, and shares use total positive key cost. Taps advance through key pages then move to Page 4; no usage shows `NO API KEY USAGE`.
-- **Page 4:** five rows per page, sorted by tokens descending, formatted as `name share% tokens` in 21 columns. Names truncate to 10 characters, zero-token keys are omitted, tokens use compact values in the 6-character value field, and shares use total positive key tokens. Taps advance through key pages then return to Page 1; no usage shows `NO API KEY USAGE`.
+- **Page 4:** five rows per page, sorted by tokens descending, formatted as `name share% tokens` in 21 columns. Names truncate to 10 characters, zero-token keys are omitted, tokens use compact values to one decimal place (e.g. `50.0M`) in the 6-character value field, and shares use total positive key tokens. Taps advance through key pages then return to Page 1; no usage shows `NO API KEY USAGE`.
 - **Screen saver:** holding touch for 2 seconds, or 10 minutes without a new MQTT message or tap, shows BoopFace animated robot eyes (idle glance/blink at 25 fps). A tap exits to the same page without paging; any incoming MQTT state/status/availability message also exits. Holding through to 10 seconds still opens setup.
 - **Auth errors:** `GO KEY ERROR` (Page 1) or `CONSOLE KEY ERROR` (Pages 2/3/4), with HTTP code or `USE GO KEY`/`USE PERSONAL KEY` and `CHECK BACKEND`; other pages remain usable.
 - **Staleness/offline:** `stale` or `auth` marks retained data with a 3×3 bottom-right dot. With no data, messages are `NO GO DATA YET\nRETRYING...` (Page 1) or `CONSOLE DATA\nUNAVAILABLE` (Pages 2/3/4). Backend LWT `offline` or MQTT/Wi-Fi loss marks all data stale; auth screens take precedence. MQTT reconnects resubscribe and receive retained messages.

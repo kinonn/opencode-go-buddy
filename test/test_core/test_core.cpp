@@ -171,10 +171,10 @@ void test_api_key_token_share_lines() {
   TEST_ASSERT_EQUAL_UINT(1, apiKeyTokenPageCount(keys));
   const std::vector<std::string> lines = apiKeyTokenShareLines(keys, 0);
   TEST_ASSERT_EQUAL_UINT(4, lines.size());
-  assertLine("Dev Laptop 50%    50M", lines[0]);
-  assertLine("QA Runner  30%    30M", lines[1]);
-  assertLine("Tablet     15%    15M", lines[2]);
-  assertLine("ops: ci ag  5%     5M", lines[3]);
+  assertLine("Dev Laptop 50%  50.0M", lines[0]);
+  assertLine("QA Runner  30%  30.0M", lines[1]);
+  assertLine("Tablet     15%  15.0M", lines[2]);
+  assertLine("ops: ci ag  5%   5.0M", lines[3]);
 
   std::vector<ApiKeyUsage> many;
   many.push_back(ApiKeyUsage("A", 0, 4000000000ULL));
@@ -187,18 +187,18 @@ void test_api_key_token_share_lines() {
   TEST_ASSERT_EQUAL_UINT(2, apiKeyTokenPageCount(many));
   const std::vector<std::string> first = apiKeyTokenShareLines(many, 0);
   TEST_ASSERT_EQUAL_UINT(5, first.size());
-  assertLine("A          44%     4B", first[0]);
-  assertLine("B          22%     2B", first[1]);
-  assertLine("C          11%     1B", first[2]);
-  assertLine("D           9%   800M", first[3]);
-  assertLine("E           6%   500M", first[4]);
+  assertLine("A          44%   4.0B", first[0]);
+  assertLine("B          22%   2.0B", first[1]);
+  assertLine("C          11%   1.0B", first[2]);
+  assertLine("D           9% 800.0M", first[3]);
+  assertLine("E           6% 500.0M", first[4]);
   const std::vector<std::string> second = apiKeyTokenShareLines(many, 1);
   TEST_ASSERT_EQUAL_UINT(2, second.size());
-  assertLine("F           4%   400M", second[0]);
-  assertLine("G           3%   300M", second[1]);
+  assertLine("F           4% 400.0M", second[0]);
+  assertLine("G           3% 300.0M", second[1]);
   const std::vector<std::string> clamped = apiKeyTokenShareLines(many, 99);
   TEST_ASSERT_EQUAL_UINT(2, clamped.size());
-  assertLine("F           4%   400M", clamped[0]);
+  assertLine("F           4% 400.0M", clamped[0]);
 
   std::vector<ApiKeyUsage> tokenOnly;
   tokenOnly.push_back(ApiKeyUsage("Free Key", 0, 1234000));

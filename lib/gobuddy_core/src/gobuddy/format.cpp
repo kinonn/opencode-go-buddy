@@ -122,6 +122,37 @@ std::string meterLine(const char* label, const GoMeter& meter, int64_t nowEpoch)
   return labelField + " " + pct + " " + padLeft(cd, 8);
 }
 
+std::string compactValue(uint64_t value, bool alwaysTenths) {
+  if (value < 1000ULL) {
+    return std::to_string(static_cast<unsigned long long>(value));
+  }
+  static const uint64_t kUnits[] = {1000ULL, 1000000ULL, 1000000000ULL, 1000000000000ULL};
+  static const char* const kLabels[] = {"K", "M", "B", "T"};
+  size_t unitIndex = 0;
+  uint64_t unit = kUnits[0];
+  uint64_t tenths = 0;
+  for (;;) {
+    const uint64_t whole = value / unit;
+    const uint64_t rem = value % unit;
+    tenths = whole * 10 + (rem * 10 + unit / 2) / unit;
+    if (tenths >= 10000ULL && unitIndex + 1 < 4) {
+      ++unitIndex;
+      unit = kUnits[unitIndex];
+      continue;
+    }
+    break;
+  }
+  const uint64_t whole = tenths / 10;
+  const uint64_t frac = tenths % 10;
+  std::string out = std::to_string(static_cast<unsigned long long>(whole));
+  if (frac != 0 || alwaysTenths) {
+    out += ".";
+    out.push_back(static_cast<char>('0' + frac));
+  }
+  out += kLabels[unitIndex];
+  return out;
+}
+
 }  // namespace
 
 std::string formatCountdown(int64_t remainingSec) {
@@ -163,34 +194,7 @@ std::string formatMoney(uint64_t microCents) {
 }
 
 std::string formatCompact(uint64_t value) {
-  if (value < 1000ULL) {
-    return std::to_string(static_cast<unsigned long long>(value));
-  }
-  static const uint64_t kUnits[] = {1000ULL, 1000000ULL, 1000000000ULL, 1000000000000ULL};
-  static const char* const kLabels[] = {"K", "M", "B", "T"};
-  size_t unitIndex = 0;
-  uint64_t unit = kUnits[0];
-  uint64_t tenths = 0;
-  for (;;) {
-    const uint64_t whole = value / unit;
-    const uint64_t rem = value % unit;
-    tenths = whole * 10 + (rem * 10 + unit / 2) / unit;
-    if (tenths >= 10000ULL && unitIndex + 1 < 4) {
-      ++unitIndex;
-      unit = kUnits[unitIndex];
-      continue;
-    }
-    break;
-  }
-  const uint64_t whole = tenths / 10;
-  const uint64_t frac = tenths % 10;
-  std::string out = std::to_string(static_cast<unsigned long long>(whole));
-  if (frac != 0) {
-    out += ".";
-    out.push_back(static_cast<char>('0' + frac));
-  }
-  out += kLabels[unitIndex];
-  return out;
+  return compactValue(value, false);
 }
 
 std::vector<std::string> goLines(const GoUsage& usage, int64_t nowEpoch) {
@@ -256,7 +260,7 @@ std::string apiKeyRow(const std::string& name, uint64_t share, const std::string
 }
 
 std::string tokenValueText(uint64_t tokens) {
-  std::string text = formatCompact(tokens);
+  std::string text = compactValue(tokens, true);
   if (text.size() > 6) {
     text.resize(6);
   }

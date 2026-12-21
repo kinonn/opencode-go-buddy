@@ -34,9 +34,9 @@ std::vector<std::string> apiKeyShareLines(const std::vector<ApiKeyUsage>& keys, 
 size_t apiKeyTokenPageCount(const std::vector<ApiKeyUsage>& keys);
 
 // Page 4: up to 5 rows per page "<name> <share>% <tokens>" sorted by tokens
-// descending, using compact token counts in the same 6-char value field.
-// Shares use the total tokens across all positive-token keys; zero-token keys
-// are omitted; out-of-range page clamps to the last page; no usage returns
+// descending, using one-decimal compact token counts in the same 6-char value
+// field. Shares use the total tokens across all positive-token keys; zero-token
+// keys are omitted; out-of-range page clamps to the last page; no usage returns
 // "NO API KEY USAGE".
 std::vector<std::string> apiKeyTokenShareLines(const std::vector<ApiKeyUsage>& keys, size_t page);
 
