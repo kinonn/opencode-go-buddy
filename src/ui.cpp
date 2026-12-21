@@ -26,6 +26,21 @@ Adafruit_SSD1306 display(128, 64, &Wire, -1);
 boopface::Eyes eyes;
 uint8_t eyesBuffer[((kEyesWidth + 7) / 8) * kEyesHeight];
 bool eyesReady = false;
+uint32_t nextEyesChangeMs = 0;
+
+constexpr long kEyesMinChangeMs = 5000;
+constexpr long kEyesMaxChangeMs = 10000;
+
+void playRandomEyesAction(uint32_t nowMs) {
+  const long count = static_cast<long>(boopface::Action::Count);
+  long pick = random(count);
+  if (pick == static_cast<long>(eyes.action())) {
+    pick = (pick + 1 + random(count - 1)) % count;
+  }
+  eyes.play(static_cast<boopface::Action>(pick), nowMs);
+  nextEyesChangeMs = nowMs + static_cast<uint32_t>(
+      random(kEyesMinChangeMs, kEyesMaxChangeMs + 1));
+}
 
 void drawEyesFrame() {
   display.clearDisplay();
@@ -256,7 +271,7 @@ bool uiEnterEyes(uint32_t nowMs) {
     eyesReady = false;
     return false;
   }
-  eyes.play(boopface::Action::Idle, nowMs);
+  playRandomEyesAction(nowMs);
   eyesReady = true;
   if (eyes.update(nowMs)) {
     drawEyesFrame();
@@ -267,6 +282,9 @@ bool uiEnterEyes(uint32_t nowMs) {
 void uiRenderEyes(uint32_t nowMs) {
   if (!eyesReady) {
     return;
+  }
+  if (static_cast<int32_t>(nowMs - nextEyesChangeMs) >= 0) {
+    playRandomEyesAction(nowMs);
   }
   if (eyes.update(nowMs)) {
     drawEyesFrame();
