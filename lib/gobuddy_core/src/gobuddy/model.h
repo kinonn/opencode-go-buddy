@@ -43,9 +43,11 @@ struct BillingPeriod {
 struct ApiKeyUsage {
   std::string name;
   uint64_t costMicroCents;
+  uint64_t tokens;
 
-  ApiKeyUsage() : name(), costMicroCents(0) {}
-  ApiKeyUsage(const std::string& n, uint64_t c) : name(n), costMicroCents(c) {}
+  ApiKeyUsage() : name(), costMicroCents(0), tokens(0) {}
+  ApiKeyUsage(const std::string& n, uint64_t c, uint64_t t = 0)
+      : name(n), costMicroCents(c), tokens(t) {}
 };
 
 }  // namespace gobuddy

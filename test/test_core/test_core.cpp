@@ -161,6 +161,59 @@ void test_api_key_share_lines() {
   assertLine("NO API KEY USAGE", zero[0]);
 }
 
+void test_api_key_token_share_lines() {
+  std::vector<ApiKeyUsage> keys;
+  keys.push_back(ApiKeyUsage("ops: ci agent", 50000000, 5000000));
+  keys.push_back(ApiKeyUsage("QA Runner", 300000000, 30000000));
+  keys.push_back(ApiKeyUsage("Tablet", 150000000, 15000000));
+  keys.push_back(ApiKeyUsage("Dev Laptop", 500000000, 50000000));
+  keys.push_back(ApiKeyUsage("Idle", 0, 0));
+  TEST_ASSERT_EQUAL_UINT(1, apiKeyTokenPageCount(keys));
+  const std::vector<std::string> lines = apiKeyTokenShareLines(keys, 0);
+  TEST_ASSERT_EQUAL_UINT(4, lines.size());
+  assertLine("Dev Laptop 50%    50M", lines[0]);
+  assertLine("QA Runner  30%    30M", lines[1]);
+  assertLine("Tablet     15%    15M", lines[2]);
+  assertLine("ops: ci ag  5%     5M", lines[3]);
+
+  std::vector<ApiKeyUsage> many;
+  many.push_back(ApiKeyUsage("A", 0, 4000000000ULL));
+  many.push_back(ApiKeyUsage("B", 0, 2000000000ULL));
+  many.push_back(ApiKeyUsage("C", 0, 1000000000ULL));
+  many.push_back(ApiKeyUsage("D", 0, 800000000ULL));
+  many.push_back(ApiKeyUsage("E", 0, 500000000ULL));
+  many.push_back(ApiKeyUsage("F", 0, 400000000ULL));
+  many.push_back(ApiKeyUsage("G", 0, 300000000ULL));
+  TEST_ASSERT_EQUAL_UINT(2, apiKeyTokenPageCount(many));
+  const std::vector<std::string> first = apiKeyTokenShareLines(many, 0);
+  TEST_ASSERT_EQUAL_UINT(5, first.size());
+  assertLine("A          44%     4B", first[0]);
+  assertLine("B          22%     2B", first[1]);
+  assertLine("C          11%     1B", first[2]);
+  assertLine("D           9%   800M", first[3]);
+  assertLine("E           6%   500M", first[4]);
+  const std::vector<std::string> second = apiKeyTokenShareLines(many, 1);
+  TEST_ASSERT_EQUAL_UINT(2, second.size());
+  assertLine("F           4%   400M", second[0]);
+  assertLine("G           3%   300M", second[1]);
+  const std::vector<std::string> clamped = apiKeyTokenShareLines(many, 99);
+  TEST_ASSERT_EQUAL_UINT(2, clamped.size());
+  assertLine("F           4%   400M", clamped[0]);
+
+  std::vector<ApiKeyUsage> tokenOnly;
+  tokenOnly.push_back(ApiKeyUsage("Free Key", 0, 1234000));
+  const std::vector<std::string> tokenOnlyLines = apiKeyTokenShareLines(tokenOnly, 0);
+  TEST_ASSERT_EQUAL_UINT(1, tokenOnlyLines.size());
+  assertLine("Free Key  100%   1.2M", tokenOnlyLines[0]);
+
+  std::vector<ApiKeyUsage> costOnly;
+  costOnly.push_back(ApiKeyUsage("Paid Key", 100000000, 0));
+  TEST_ASSERT_EQUAL_UINT(1, apiKeyTokenPageCount(costOnly));
+  const std::vector<std::string> none = apiKeyTokenShareLines(costOnly, 0);
+  TEST_ASSERT_EQUAL_UINT(1, none.size());
+  assertLine("NO API KEY USAGE", none[0]);
+}
+
 void test_lines_fit_edges() {
   const int64_t now = 1797681600;
   GoUsage u;
@@ -216,8 +269,8 @@ void test_parse_state_json() {
       "\"period_reset\":\"2027-01-09T00:00:00Z\","
       "\"cost_micro_cents\":1234000000,\"requests\":4321,\"tokens\":5678901},"
       "\"api_keys\":["
-      "{\"name\":\"Dev Laptop\",\"share_percent\":50,\"cost_micro_cents\":500000000,\"cost_usd\":5},"
-      "{\"name\":\"QA Runner\",\"share_percent\":30,\"cost_micro_cents\":300000000,\"cost_usd\":3}],"
+      "{\"name\":\"Dev Laptop\",\"share_percent\":50,\"cost_micro_cents\":500000000,\"cost_usd\":5,\"tokens\":50000000},"
+      "{\"name\":\"QA Runner\",\"share_percent\":30,\"cost_micro_cents\":300000000,\"cost_usd\":3,\"tokens\":30000000}],"
       "\"unknown\":\"ignored\"}";
   StateUpdate update;
   TEST_ASSERT_TRUE(parseStateJson(json, update));
@@ -237,8 +290,17 @@ void test_parse_state_json() {
   TEST_ASSERT_EQUAL_UINT(2, update.keys.size());
   TEST_ASSERT_EQUAL_STRING("Dev Laptop", update.keys[0].name.c_str());
   TEST_ASSERT_EQUAL_UINT64(500000000, update.keys[0].costMicroCents);
+  TEST_ASSERT_EQUAL_UINT64(50000000, update.keys[0].tokens);
   TEST_ASSERT_EQUAL_STRING("QA Runner", update.keys[1].name.c_str());
   TEST_ASSERT_EQUAL_UINT64(300000000, update.keys[1].costMicroCents);
+  TEST_ASSERT_EQUAL_UINT64(30000000, update.keys[1].tokens);
+
+  StateUpdate legacyKeys;
+  TEST_ASSERT_TRUE(parseStateJson(
+      "{\"api_keys\":[{\"name\":\"Legacy\",\"cost_micro_cents\":1}]}", legacyKeys));
+  TEST_ASSERT_EQUAL_UINT(1, legacyKeys.keys.size());
+  TEST_ASSERT_EQUAL_STRING("Legacy", legacyKeys.keys[0].name.c_str());
+  TEST_ASSERT_EQUAL_UINT64(0, legacyKeys.keys[0].tokens);
 
   StateUpdate empty;
   TEST_ASSERT_TRUE(parseStateJson("{}", empty));
@@ -278,6 +340,7 @@ void test_parse_state_json() {
       "{\"billing\":{\"period_start\":\"2026-12-09T00:00:00Z\"}}",
       "{\"api_keys\":[{\"name\":\"x\"}]}",
       "{\"api_keys\":[{\"name\":\"x\",\"cost_micro_cents\":-1}]}",
+      "{\"api_keys\":[{\"name\":\"x\",\"cost_micro_cents\":0,\"tokens\":-1}]}",
       "{\"api_keys\":{}}",
   };
   for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
@@ -480,6 +543,7 @@ int main(int, char**) {
   RUN_TEST(test_go_lines);
   RUN_TEST(test_billing_lines);
   RUN_TEST(test_api_key_share_lines);
+  RUN_TEST(test_api_key_token_share_lines);
   RUN_TEST(test_lines_fit_edges);
   RUN_TEST(test_parse_state_json);
   RUN_TEST(test_parse_status_json);

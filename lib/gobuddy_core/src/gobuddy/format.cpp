@@ -234,6 +234,35 @@ std::vector<std::string> billingLines(const BillingPeriod& period, const UsageSt
   return lines;
 }
 
+uint64_t roundedSharePercent(uint64_t value, uint64_t total) {
+  long double percent = 0.0L;
+  if (total > 0) {
+    percent = static_cast<long double>(value) * 100.0L / static_cast<long double>(total);
+  }
+  uint64_t share = static_cast<uint64_t>(percent + 0.5L);
+  if (share > 100) {
+    share = 100;
+  }
+  return share;
+}
+
+std::string apiKeyRow(const std::string& name, uint64_t share, const std::string& valueText) {
+  std::string shown = name.empty() ? std::string("Removed key") : name;
+  if (shown.size() > 10) {
+    shown.resize(10);
+  }
+  const std::string shareText = std::to_string(static_cast<unsigned long long>(share)) + "%";
+  return clampLine(padRight(shown, 10) + padLeft(shareText, 4) + " " + padLeft(valueText, 6));
+}
+
+std::string tokenValueText(uint64_t tokens) {
+  std::string text = formatCompact(tokens);
+  if (text.size() > 6) {
+    text.resize(6);
+  }
+  return text;
+}
+
 size_t apiKeyPageCount(const std::vector<ApiKeyUsage>& keys) {
   size_t positive = 0;
   for (size_t i = 0; i < keys.size(); ++i) {
@@ -266,23 +295,54 @@ std::vector<std::string> apiKeyShareLines(const std::vector<ApiKeyUsage>& keys, 
               return a.name < b.name;
             });
 
-  auto makeRow = [&](const std::string& name, uint64_t cost) {
-    long double percent = 0.0L;
-    if (total > 0) {
-      percent = static_cast<long double>(cost) * 100.0L / static_cast<long double>(total);
+  const size_t kPageRows = 5;
+  const size_t pageCount = (positive.size() + kPageRows - 1) / kPageRows;
+  if (page >= pageCount) {
+    page = pageCount - 1;
+  }
+  const size_t begin = page * kPageRows;
+  const size_t end = std::min(begin + kPageRows, positive.size());
+  std::vector<std::string> lines;
+  lines.reserve(end - begin);
+  for (size_t i = begin; i < end; ++i) {
+    const uint64_t cost = positive[i].costMicroCents;
+    lines.push_back(apiKeyRow(positive[i].name, roundedSharePercent(cost, total),
+                              moneyForWidth(cost, 6)));
+  }
+  return lines;
+}
+
+size_t apiKeyTokenPageCount(const std::vector<ApiKeyUsage>& keys) {
+  size_t positive = 0;
+  for (size_t i = 0; i < keys.size(); ++i) {
+    if (keys[i].tokens > 0) {
+      ++positive;
     }
-    uint64_t share = static_cast<uint64_t>(percent + 0.5L);
-    if (share > 100) {
-      share = 100;
+  }
+  return positive == 0 ? 1 : (positive + 4) / 5;
+}
+
+std::vector<std::string> apiKeyTokenShareLines(const std::vector<ApiKeyUsage>& keys, size_t page) {
+  std::vector<ApiKeyUsage> positive;
+  positive.reserve(keys.size());
+  uint64_t total = 0;
+  for (size_t i = 0; i < keys.size(); ++i) {
+    if (keys[i].tokens == 0) {
+      continue;
     }
-    std::string shown = name.empty() ? std::string("Removed key") : name;
-    if (shown.size() > 10) {
-      shown.resize(10);
-    }
-    const std::string shareText = std::to_string(static_cast<unsigned long long>(share)) + "%";
-    return clampLine(padRight(shown, 10) + padLeft(shareText, 4) + " " +
-                     padLeft(moneyForWidth(cost, 6), 6));
-  };
+    total += keys[i].tokens;
+    positive.push_back(keys[i]);
+  }
+  if (positive.empty()) {
+    return std::vector<std::string>(1, "NO API KEY USAGE");
+  }
+  std::sort(positive.begin(), positive.end(),
+            [](const ApiKeyUsage& a, const ApiKeyUsage& b) {
+              if (a.tokens != b.tokens) {
+                return a.tokens > b.tokens;
+              }
+              return a.name < b.name;
+            });
 
   const size_t kPageRows = 5;
   const size_t pageCount = (positive.size() + kPageRows - 1) / kPageRows;
@@ -294,7 +354,9 @@ std::vector<std::string> apiKeyShareLines(const std::vector<ApiKeyUsage>& keys, 
   std::vector<std::string> lines;
   lines.reserve(end - begin);
   for (size_t i = begin; i < end; ++i) {
-    lines.push_back(makeRow(positive[i].name, positive[i].costMicroCents));
+    const uint64_t tokens = positive[i].tokens;
+    lines.push_back(apiKeyRow(positive[i].name, roundedSharePercent(tokens, total),
+                              tokenValueText(tokens)));
   }
   return lines;
 }

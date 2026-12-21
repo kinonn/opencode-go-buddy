@@ -28,7 +28,7 @@ constexpr uint16_t kMqttBufferSize = 8192;
 constexpr time_t kMinValidTime = 1700000000;
 constexpr time_t kNtpResyncSec = 6 * 3600;
 
-enum class Page { Go, Billing, ApiKeys };
+enum class Page { Go, Billing, ApiKeys, ApiKeyTokens };
 
 struct AppState {
   AppConfig cfg;
@@ -47,6 +47,7 @@ struct AppState {
   std::vector<gobuddy::ApiKeyUsage> apiKeys;
   bool haveKeys = false;
   size_t keyPage = 0;
+  size_t tokenPage = 0;
 
   gobuddy::StatusUpdate status;
   bool haveStatus = false;
@@ -141,7 +142,7 @@ BillingView makeBillingView() {
   return view;
 }
 
-KeysView makeKeysView() {
+KeysView makeKeysView(bool tokens) {
   KeysView view;
   if (app.haveStatus && app.status.keys.state == gobuddy::SourceState::Auth) {
     view.kind = PageViewKind::AuthError;
@@ -157,7 +158,8 @@ KeysView makeKeysView() {
   }
   view.kind = PageViewKind::Data;
   view.keys = app.apiKeys;
-  view.page = app.keyPage;
+  view.page = tokens ? app.tokenPage : app.keyPage;
+  view.tokens = tokens;
   view.stale = forcedStale() || (app.haveStatus && app.status.keys.state == gobuddy::SourceState::Stale);
   return view;
 }
@@ -168,8 +170,10 @@ void renderCurrentPage() {
     uiRenderGo(makeGoView(now));
   } else if (app.page == Page::Billing) {
     uiRenderBilling(makeBillingView());
+  } else if (app.page == Page::ApiKeys) {
+    uiRenderKeys(makeKeysView(false));
   } else {
-    uiRenderKeys(makeKeysView());
+    uiRenderKeys(makeKeysView(true));
   }
 }
 
@@ -258,6 +262,10 @@ void applyStatePayload(const uint8_t* payload, unsigned int length) {
     const size_t pages = gobuddy::apiKeyPageCount(app.apiKeys);
     if (app.keyPage >= pages) {
       app.keyPage = pages - 1;
+    }
+    const size_t tokenPages = gobuddy::apiKeyTokenPageCount(app.apiKeys);
+    if (app.tokenPage >= tokenPages) {
+      app.tokenPage = tokenPages - 1;
     }
   }
   app.dirty = true;
@@ -416,12 +424,21 @@ void loop() {
       } else if (app.page == Page::Billing) {
         app.page = Page::ApiKeys;
         app.keyPage = 0;
-      } else {
+      } else if (app.page == Page::ApiKeys) {
         const size_t pages = gobuddy::apiKeyPageCount(app.apiKeys);
         if (app.keyPage + 1 < pages) {
           ++app.keyPage;
         } else {
           app.keyPage = 0;
+          app.tokenPage = 0;
+          app.page = Page::ApiKeyTokens;
+        }
+      } else {
+        const size_t pages = gobuddy::apiKeyTokenPageCount(app.apiKeys);
+        if (app.tokenPage + 1 < pages) {
+          ++app.tokenPage;
+        } else {
+          app.tokenPage = 0;
           app.page = Page::Go;
         }
       }

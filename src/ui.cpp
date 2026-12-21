@@ -214,7 +214,9 @@ void uiRenderKeys(const KeysView& view) {
   beginFrame();
   switch (view.kind) {
     case PageViewKind::Data: {
-      const std::vector<std::string> lines = gobuddy::apiKeyShareLines(view.keys, view.page);
+      const std::vector<std::string> lines = view.tokens
+          ? gobuddy::apiKeyTokenShareLines(view.keys, view.page)
+          : gobuddy::apiKeyShareLines(view.keys, view.page);
       constexpr int kLinePitch = 13;  // 8 px text + 5 px gap
       for (size_t i = 0; i < lines.size() && i < 5; ++i) {
         drawLeft(lines[i], kTopMargin + static_cast<int>(i) * kLinePitch);
