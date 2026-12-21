@@ -325,23 +325,29 @@ func (c *OpenCodeClient) FetchAPIKeys(ctx context.Context, from, to, workspaceID
 		Name                *string   `json:"name"`
 		ServiceAccountName  *string   `json:"serviceAccountName"`
 		TotalCostMicroCents *jsonUint `json:"totalCostMicroCents"`
+		TotalTokens         *jsonUint `json:"totalTokens"`
 	}
 	if err := json.Unmarshal(trimmed, &rawEntries); err != nil {
 		return nil, transientError(err)
 	}
 
-	type keyCost struct {
-		name string
-		cost uint64
+	type keyUsage struct {
+		name   string
+		cost   uint64
+		tokens uint64
 	}
-	positive := make([]keyCost, 0, len(rawEntries))
+	positive := make([]keyUsage, 0, len(rawEntries))
 	total := new(big.Int)
 	for _, raw := range rawEntries {
 		if raw == nil || raw.TotalCostMicroCents == nil {
 			return nil, transientError(nil)
 		}
 		cost := uint64(*raw.TotalCostMicroCents)
-		if cost == 0 {
+		var tokens uint64
+		if raw.TotalTokens != nil {
+			tokens = uint64(*raw.TotalTokens)
+		}
+		if cost == 0 && tokens == 0 {
 			continue
 		}
 		name := ""
@@ -352,8 +358,10 @@ func (c *OpenCodeClient) FetchAPIKeys(ctx context.Context, from, to, workspaceID
 		} else {
 			name = "Removed key"
 		}
-		positive = append(positive, keyCost{name: name, cost: cost})
-		total.Add(total, new(big.Int).SetUint64(cost))
+		positive = append(positive, keyUsage{name: name, cost: cost, tokens: tokens})
+		if cost > 0 {
+			total.Add(total, new(big.Int).SetUint64(cost))
+		}
 	}
 	sort.Slice(positive, func(i, j int) bool {
 		if positive[i].cost != positive[j].cost {
@@ -369,6 +377,7 @@ func (c *OpenCodeClient) FetchAPIKeys(ctx context.Context, from, to, workspaceID
 			SharePercent:   roundedShare(item.cost, total),
 			CostMicroCents: item.cost,
 			CostUSD:        float64(item.cost) / 100000000.0,
+			Tokens:         item.tokens,
 		})
 	}
 	return out, nil

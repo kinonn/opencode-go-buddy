@@ -200,11 +200,11 @@ func TestFetchAPIKeysNormalization(t *testing.T) {
 			t.Errorf("keys query should be workspace-wide without legacy flag: %s", r.URL.RawQuery)
 		}
 		_, _ = w.Write([]byte(`[
-			{"keyId":"key_1","name":"Dev Laptop","serviceAccountName":"team: coding agents","totalCostMicroCents":1000000000,"totalRequests":10},
-			{"keyId":"key_2","name":null,"serviceAccountName":"ops: ci agent","totalCostMicroCents":"100000000"},
-			{"keyId":"key_3","name":"Idle","totalCostMicroCents":0},
-			{"keyId":"key_4","name":"QA Runner","totalCostMicroCents":300000000},
-			{"keyId":"key_5","name":"Tablet","totalCostMicroCents":200000000},
+			{"keyId":"key_1","name":"Dev Laptop","serviceAccountName":"team: coding agents","totalCostMicroCents":1000000000,"totalTokens":50000000,"totalRequests":10},
+			{"keyId":"key_2","name":null,"serviceAccountName":"ops: ci agent","totalCostMicroCents":"100000000","totalTokens":"5000000"},
+			{"keyId":"key_3","name":"Idle","totalCostMicroCents":0,"totalTokens":0},
+			{"keyId":"key_4","name":"QA Runner","totalCostMicroCents":300000000,"totalTokens":30000000},
+			{"keyId":"key_5","name":"Tablet","totalCostMicroCents":200000000,"totalTokens":15000000},
 			{"keyId":"key_6","name":"","serviceAccountName":null,"totalCostMicroCents":400000000}
 		]`))
 	})
@@ -231,6 +231,33 @@ func TestFetchAPIKeysNormalization(t *testing.T) {
 	}
 	if math.Abs(got[0].CostUSD-10) > 1e-9 || math.Abs(got[4].CostUSD-1) > 1e-9 {
 		t.Errorf("cost usd = %v / %v", got[0].CostUSD, got[4].CostUSD)
+	}
+	wantTokens := []uint64{50000000, 0, 30000000, 15000000, 5000000}
+	for i := range wantTokens {
+		if got[i].Tokens != wantTokens[i] {
+			t.Errorf("key[%d].tokens = %d, want %d", i, got[i].Tokens, wantTokens[i])
+		}
+	}
+
+	var tokenOnlySrv *httptest.Server
+	tokenOnlySrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[
+			{"name":"Paid Key","totalCostMicroCents":100000000,"totalTokens":0},
+			{"name":"Free Key","totalCostMicroCents":0,"totalTokens":2500000},
+			{"name":"Unused","totalCostMicroCents":0}
+		]`))
+	}))
+	defer tokenOnlySrv.Close()
+	tokenOnlyClient := &OpenCodeClient{BaseURL: tokenOnlySrv.URL, GoKey: "g", ConsoleKey: "c", HTTP: tokenOnlySrv.Client()}
+	tokenOnly, srcErr := tokenOnlyClient.FetchAPIKeys(context.Background(), "2026-12-09", "2026-12-19", "wrk_1")
+	if srcErr != nil || len(tokenOnly) != 2 {
+		t.Fatalf("token-only keys = %+v err %#v", tokenOnly, srcErr)
+	}
+	if tokenOnly[0].Name != "Paid Key" || tokenOnly[0].SharePercent != 100 || tokenOnly[0].Tokens != 0 {
+		t.Errorf("paid key = %+v", tokenOnly[0])
+	}
+	if tokenOnly[1].Name != "Free Key" || tokenOnly[1].SharePercent != 0 || tokenOnly[1].Tokens != 2500000 {
+		t.Errorf("free key = %+v", tokenOnly[1])
 	}
 
 	emptySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -184,10 +184,14 @@ bool parseStateJson(const char* json, StateUpdate& out) {
       }
       std::string name;
       uint64_t cost = 0;
+      uint64_t tokens = 0;
       if (!readString(item["name"], name) || !readUint(item["cost_micro_cents"], cost)) {
         return false;
       }
-      keys.push_back(ApiKeyUsage(name, cost));
+      if (!item["tokens"].isNull() && !readUint(item["tokens"], tokens)) {
+        return false;
+      }
+      keys.push_back(ApiKeyUsage(name, cost, tokens));
     }
     parsed.hasKeys = true;
     parsed.keys.swap(keys);

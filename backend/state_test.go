@@ -66,7 +66,7 @@ func TestStateFullJSON(t *testing.T) {
 		Requests:       4321,
 		Tokens:         5678901,
 	}
-	keys := []APIKeyUsage{{Name: "Dev Laptop", SharePercent: 50, CostMicroCents: 1000000000, CostUSD: 10}}
+	keys := []APIKeyUsage{{Name: "Dev Laptop", SharePercent: 50, CostMicroCents: 1000000000, CostUSD: 10, Tokens: 50000000}}
 	st := State{Go: &goState, Billing: &billing, APIKeys: &keys}
 	raw, err := st.JSON()
 	if err != nil {
@@ -78,7 +78,7 @@ func TestStateFullJSON(t *testing.T) {
 		`"cost_micro_cents":1234000000`,
 		`"requests":4321`,
 		`"tokens":5678901`,
-		`"api_keys":[{"name":"Dev Laptop","share_percent":50,"cost_micro_cents":1000000000,"cost_usd":10}]`,
+		`"api_keys":[{"name":"Dev Laptop","share_percent":50,"cost_micro_cents":1000000000,"cost_usd":10,"tokens":50000000}]`,
 	} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("state JSON missing %s: %s", want, raw)

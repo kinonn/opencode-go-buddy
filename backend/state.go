@@ -30,6 +30,7 @@ type APIKeyUsage struct {
 	SharePercent   int     `json:"share_percent"`
 	CostMicroCents uint64  `json:"cost_micro_cents"`
 	CostUSD        float64 `json:"cost_usd"`
+	Tokens         uint64  `json:"tokens"`
 }
 
 // State is the canonical, normalized data published on the retained state
