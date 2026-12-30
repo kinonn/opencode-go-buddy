@@ -1,6 +1,6 @@
 # OpenCode Go Buddy
 
-A standalone ESP32-C3 desk display for a single OpenCode Go subscriber, backed by a small Go service over plain LAN MQTT.
+A ESP32-C3 desk display for a single OpenCode Go subscriber, backed by a small Go service over MQTT with Home Assistant MQTT Discovery support.
 
 - **Page 1**: Go 5-hour, weekly and monthly allowance meters with percent used, reset countdowns and bars.
 - **Page 2**: current Go billing-period usage: UTC period dates, **Cost**, exact **Requests**, and **Tokens**.
