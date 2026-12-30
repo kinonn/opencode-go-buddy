@@ -364,6 +364,7 @@ void setup() {
   std::snprintf(idBuf, sizeof idBuf, "gobuddy-%06llx",
                 static_cast<unsigned long long>(ESP.getEfuseMac() & 0xFFFFFFULL));
   app.mqttClientId = idBuf;
+  WiFi.setHostname(app.mqttClientId.c_str());
 
   mqttClient.setBufferSize(kMqttBufferSize);
   mqttClient.setKeepAlive(15);

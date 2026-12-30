@@ -216,7 +216,7 @@ Sensors use availability mode `all` across backend availability and their source
 
 ## ESP32 firmware
 
-The firmware uses `PubSubClient` over plain MQTT 1883. It subscribes to `<base>/state`, `<base>/status` and `<base>/availability`, parses JSON with ArduinoJson, and redraws on updates. The screen-saver animation uses BoopFace Embedded 0.2.3 (MIT). There is no HTTPS client, certificate, or API key on the device; first boot after upgrading removes legacy `gokey`/`ckey` entries from NVS.
+The firmware uses `PubSubClient` over plain MQTT 1883 and advertises DHCP hostname `gobuddy-<chip-id>`. It subscribes to `<base>/state`, `<base>/status` and `<base>/availability`, parses JSON with ArduinoJson, and redraws on updates. The screen-saver animation uses BoopFace Embedded 0.2.3 (MIT). There is no HTTPS client, certificate, or API key on the device; first boot after upgrading removes legacy `gokey`/`ckey` entries from NVS.
 
 ### Build and flash
 
